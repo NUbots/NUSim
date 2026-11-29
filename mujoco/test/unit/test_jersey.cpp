@@ -59,7 +59,10 @@ namespace {
             raw.push_back(0);  // no filter
             raw.insert(raw.end(), rgba.begin() + y * w * 4, rgba.begin() + (y + 1) * w * 4);
         }
-        std::vector<unsigned char> z{0x78, 0x01, 1, static_cast<unsigned char>(raw.size()),
+        std::vector<unsigned char> z{0x78,
+                                     0x01,
+                                     1,
+                                     static_cast<unsigned char>(raw.size()),
                                      static_cast<unsigned char>(raw.size() >> 8),
                                      static_cast<unsigned char>(~raw.size()),
                                      static_cast<unsigned char>(~raw.size() >> 8)};
@@ -75,7 +78,7 @@ namespace {
         }
 
         std::ofstream out(path, std::ios::binary);
-        auto u32   = [&](std::uint32_t v) {
+        auto u32 = [&](std::uint32_t v) {
             for (int s = 24; s >= 0; s -= 8) {
                 out.put(static_cast<char>(v >> s));
             }
@@ -88,8 +91,7 @@ namespace {
             u32(crc32(body.data(), body.size()));
         };
         out.write("\x89PNG\r\n\x1a\n", 8);
-        chunk("IHDR",
-              {0, 0, 0, static_cast<unsigned char>(w), 0, 0, 0, static_cast<unsigned char>(h), 8, 6, 0, 0, 0});
+        chunk("IHDR", {0, 0, 0, static_cast<unsigned char>(w), 0, 0, 0, static_cast<unsigned char>(h), 8, 6, 0, 0, 0});
         chunk("IDAT", z);
         chunk("IEND", {});
     }
@@ -129,7 +131,10 @@ int main() {
             const double number = share(rgb, layout.width, *side, ink);
             require(number > 0.03 && number < 0.5, "number painted on the back and sides");
         }
-        const jersey::Rect above_logo{layout.front.x, layout.front.y, layout.front.w, layout.front_free_from - layout.front.y};
+        const jersey::Rect above_logo{layout.front.x,
+                                      layout.front.y,
+                                      layout.front.w,
+                                      layout.front_free_from - layout.front.y};
         require(share(rgb, layout.width, above_logo, ink) == 0, "nothing under the Booster logo");
         const jersey::Rect name{layout.front.x,
                                 layout.front_free_from,

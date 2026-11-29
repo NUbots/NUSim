@@ -43,10 +43,10 @@ namespace k1sim::jersey {
         // The image, as large as fits in the box and centred in it, averaging the source pixels under each target
         void draw_image(std::vector<unsigned char>& rgb, int width, int height, const Image& image, const Rect& box) {
             const double scale = std::min(box.w / image.width, box.h / image.height);
-            const int w = std::max(1, static_cast<int>(image.width * scale));
-            const int h = std::max(1, static_cast<int>(image.height * scale));
-            const int x0 = static_cast<int>(box.x + (box.w - w) / 2);
-            const int y0 = static_cast<int>(box.y + (box.h - h) / 2);
+            const int w        = std::max(1, static_cast<int>(image.width * scale));
+            const int h        = std::max(1, static_cast<int>(image.height * scale));
+            const int x0       = static_cast<int>(box.x + (box.w - w) / 2);
+            const int y0       = static_cast<int>(box.y + (box.h - h) / 2);
             for (int y = 0; y < h; ++y) {
                 const int sy0 = y * image.height / h, sy1 = std::max(sy0 + 1, (y + 1) * image.height / h);
                 for (int x = 0; x < w; ++x) {
@@ -118,7 +118,10 @@ namespace k1sim::jersey {
 
     Painter::~Painter() = default;
 
-    void Painter::text(std::vector<unsigned char>& rgb, const std::string& s, const Rect& box, const Rgb& colour) const {
+    void Painter::text(std::vector<unsigned char>& rgb,
+                       const std::string& s,
+                       const Rect& box,
+                       const Rgb& colour) const {
         if (font_ == nullptr || s.empty()) {
             return;
         }
