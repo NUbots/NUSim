@@ -1,7 +1,9 @@
 #include "module/Simulation/src/Simulation.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <filesystem>
 #include <mujoco/mujoco.h>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -49,6 +51,7 @@ namespace k1sim::module {
             cfg.surface.solref_dampratio = surface["solref_dampratio"].as<double>(1.0);
 
             cfg.foot_log_path = sim_cfg["foot_log"].as<std::string>("");
+            cfg.logo_dir      = (config::config_dir() / "teams").string();
 
             for (std::size_t i = 0; i < JOINT_COUNT; ++i) {
                 cfg.kp[i]                  = gains_cfg["kp"][i].as<double>();
@@ -65,7 +68,20 @@ namespace k1sim::module {
         // Constructed here (not inside on<Startup>) — see the header comment on sim_.
         SimCore::Config sim_config = build_sim_config();
         const std::string scene    = sim_config.model_path;
-        sim_                       = std::make_unique<SimCore>(
+        try {
+            // The chest's texture layout, beside the robot's meshes (models/k1/generate_livery.py writes it)
+            const auto layout = config::resolve_path(scene).parent_path() / "meshes/livery/Trunk_jersey.json";
+            painter_          = std::make_unique<jersey::Painter>(jersey::load_layout(layout), jersey::default_font());
+            if (!painter_->has_font()) {
+                log<NUClear::LogLevel::WARN>("Simulation: no jersey font at",
+                                             jersey::default_font().string(),
+                                             "- jerseys get no numbers");
+            }
+        }
+        catch (const std::exception& e) {
+            log<NUClear::LogLevel::WARN>("Simulation: jerseys stay plain:", e.what());
+        }
+        sim_ = std::make_unique<SimCore>(
             std::move(sim_config),
             [this](std::unique_ptr<message::SimStateUpdate> state) { emit(state); },
             [this](std::unique_ptr<message::RobotStatesUpdate> states) { emit(states); });
@@ -73,14 +89,15 @@ namespace k1sim::module {
         on<Startup>().then([this, scene] {
             sim_->load_model();
 
-            auto handles          = std::make_unique<message::SimHandles>();
-            handles->model        = sim_->model();
-            handles->data         = sim_->data();
-            handles->mutex        = &sim_->mutex();
-            handles->measured_rtf = &sim_->measured_rtf();
-            handles->paused       = &sim_->paused();
-            handles->reset_world  = [this] { sim_->reset(); };
-            handles->placed_robot = [this](int id) { sim_->placed_robot_locked(id); };
+            auto handles               = std::make_unique<message::SimHandles>();
+            handles->model             = sim_->model();
+            handles->data              = sim_->data();
+            handles->mutex             = &sim_->mutex();
+            handles->measured_rtf      = &sim_->measured_rtf();
+            handles->paused            = &sim_->paused();
+            handles->livery_generation = &livery_generation_;
+            handles->reset_world       = [this] { sim_->reset(); };
+            handles->placed_robot      = [this](int id) { sim_->placed_robot_locked(id); };
             emit(handles);
 
             log<NUClear::LogLevel::INFO>("Simulation ready (scene",
@@ -159,6 +176,9 @@ namespace k1sim::module {
                                          sim_->take_worst_publish_ms());
         });
 
+        on<Trigger<message::Jerseys>, Single>().then(
+            [this](const message::Jerseys& jerseys) { paint_jerseys(jerseys); });
+
         on<Trigger<message::SimPauseRequest>>().then(
             [this](const message::SimPauseRequest& request) { sim_->set_paused(request.paused); });
 
@@ -208,6 +228,59 @@ namespace k1sim::module {
             sim_->stop();
             sim_->unload();
         });
+    }
+
+    void Simulation::paint_jerseys(const message::Jerseys& jerseys) {
+        const mjModel* m = sim_->model();
+        if (painter_ == nullptr || m == nullptr) {
+            return;
+        }
+        const auto& layout = painter_->layout();
+        std::vector<unsigned char> pixels;
+        bool repainted = false;
+        for (const auto& robot : jerseys.robots) {
+            const std::string shows = std::to_string(robot.colour) + "|" + std::to_string(robot.number) + "|"
+                                      + std::to_string(robot.team) + "|" + robot.team_name;
+            if (painted_[robot.body] == shows) {
+                continue;
+            }
+            // The robot's own jersey texture and logo material carry its body's prefix ("subNN_Trunk" -> "subNN_")
+            const std::string prefix =
+                robot.body.size() >= 5 && robot.body.compare(robot.body.size() - 5, 5, "Trunk") == 0
+                    ? robot.body.substr(0, robot.body.size() - 5)
+                    : "";
+            const int texture = mj_name2id(m, mjOBJ_TEXTURE, (prefix + "k1_jersey").c_str());
+            if (texture < 0 || m->tex_width[texture] != layout.width || m->tex_height[texture] != layout.height
+                || m->tex_nchannel[texture] != 3) {
+                continue;
+            }
+
+            jersey::Design design;
+            design.colour = jersey::GC_COLOURS[static_cast<std::size_t>(std::clamp(robot.colour, 0, 9))];
+            design.number = robot.number;
+            design.name   = robot.team_name;
+            // Logo textures are loaded once and never written, so reading them needs no lock
+            const int logo = mj_name2id(m, mjOBJ_TEXTURE, ("team_logo_" + std::to_string(robot.team)).c_str());
+            if (logo >= 0) {
+                design.logo = {m->tex_width[logo],
+                               m->tex_height[logo],
+                               m->tex_nchannel[logo],
+                               m->tex_data + m->tex_adr[logo]};
+            }
+            painter_->paint(design, pixels);
+
+            // The Booster logo: dark on light jerseys, white on dark ones
+            const int material = mj_name2id(m, mjOBJ_MATERIAL, (prefix + "k1_logo").c_str());
+            const auto ink     = jersey::ink(design.colour);
+            const float white[4]{0.96F, 0.96F, 0.96F, 1};
+            const float dark[4]{0.15F, 0.16F, 0.18F, 1};
+            sim_->repaint(texture, pixels, material, ink[0] > 128 ? white : dark);
+            painted_[robot.body] = shows;
+            repainted            = true;
+        }
+        if (repainted) {
+            livery_generation_.fetch_add(1, std::memory_order_release);
+        }
     }
 
 }  // namespace k1sim::module

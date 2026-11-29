@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <random>
 #include <stdexcept>
 
@@ -131,8 +132,29 @@ namespace k1sim {
         }
 
         // extras[k - 1] is the attachment position of copy k (empty for a single robot).
+        // Adds each <logo_dir>/<number>.png as an RGBA texture "team_logo_<number>", for the jersey painter.
+        void add_team_logos(mjSpec* scene, const std::string& logo_dir) {
+            std::error_code ec;
+            if (logo_dir.empty() || !std::filesystem::is_directory(logo_dir, ec)) {
+                return;
+            }
+            for (const auto& entry : std::filesystem::directory_iterator(logo_dir, ec)) {
+                const auto stem = entry.path().stem().string();
+                if (entry.path().extension() != ".png" || stem.empty()
+                    || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+                    continue;
+                }
+                mjsTexture* texture = mjs_addTexture(scene);
+                mjs_setName(texture->element, ("team_logo_" + std::to_string(std::stoi(stem))).c_str());
+                mjs_setString(texture->file, std::filesystem::absolute(entry.path()).c_str());
+                texture->type     = mjTEXTURE_2D;
+                texture->nchannel = 4;
+            }
+        }
+
         mjModel* load_multi_robot_model(const std::string& scene_path,
                                         const std::vector<std::array<double, 3>>& extras,
+                                        const std::string& logo_dir,
                                         char* error,
                                         int error_sz) {
             mjSpec* scene = mj_parseXML(scene_path.c_str(), nullptr, error, error_sz);
@@ -172,6 +194,8 @@ namespace k1sim {
                 }
                 mj_deleteSpec(robot);
             }
+
+            add_team_logos(scene, logo_dir);
 
             // Put the ball body's origin on its sphere (see freebody::reorigin_body_at_geom)
             const auto ball_offset = freebody::reorigin_body_at_geom(scene, "ball", "ball");
@@ -267,7 +291,7 @@ namespace k1sim {
             const auto pose = spawn_pose(k);
             extras.push_back({pose[0], pose[1], pose[2]});
         }
-        m_ = load_multi_robot_model(resolved, extras, error, sizeof(error));
+        m_ = load_multi_robot_model(resolved, extras, config_.logo_dir, error, sizeof(error));
 
         // Throws if any joint/actuator is missing or there is no free root joint.
         for (auto& robot : robot_contexts_) {
@@ -979,6 +1003,21 @@ namespace k1sim {
                 window_wall_start = to_seconds(wall_now);
                 window_steps      = 0;
             }
+        }
+    }
+
+    void SimCore::repaint(int texture, const std::vector<unsigned char>& pixels, int material, const float rgba[4]) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (texture < 0 || texture >= m_->ntex) {
+            return;
+        }
+        const std::size_t size =
+            static_cast<std::size_t>(m_->tex_width[texture]) * m_->tex_height[texture] * m_->tex_nchannel[texture];
+        if (pixels.size() == size) {
+            std::copy(pixels.begin(), pixels.end(), m_->tex_data + m_->tex_adr[texture]);
+        }
+        if (material >= 0 && material < m_->nmat) {
+            std::copy(rgba, rgba + 4, m_->mat_rgba + 4 * material);
         }
     }
 

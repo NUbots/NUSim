@@ -14,6 +14,7 @@
 #include "module/MatchReferee/src/MatchRefereeConfig.hpp"
 #include "module/MatchReferee/src/MatchRefereeLogic.hpp"
 #include "module/MatchReferee/src/MatchRoster.hpp"
+#include "module/Supervisor/src/SupervisorConfig.hpp"
 #include "shared/CliOptions.hpp"
 #include "shared/k1/BoosterApi.hpp"
 #include "shared/message/MatchMessages.hpp"
@@ -77,6 +78,8 @@ namespace k1sim::module {
     }
 
     MatchReferee::MatchReferee(std::unique_ptr<NUClear::Environment> environment) : Reactor(std::move(environment)) {
+        team_names_ = supervisor::load_team_names(K1SIM_GC_CONFIG_DIR "/teams.yaml");
+
 
         cfg_ = std::make_unique<MatchConfig>(matchreferee::load_config(config::load("match.yaml")));
 
@@ -325,6 +328,25 @@ namespace k1sim::module {
                                               status->players);
         status->connected      = connected_;
         emit(status);
+
+        // The jerseys: each team's colours from the packet, the goalkeeper in theirs
+        auto jerseys = std::make_unique<message::Jerseys>();
+        for (const auto& player : logic_->players()) {
+            for (const auto& team : packet.teams) {
+                if (team.team_id != player.identity.team_id) {
+                    continue;
+                }
+                const int number = player.identity.player_id;
+                const auto name  = team_names_.find(team.team_id);
+                jerseys->robots.push_back(
+                    {player.identity.body(),
+                     static_cast<int>(team.goalkeeper == number ? team.goalkeeper_colour : team.field_player_colour),
+                     number,
+                     team.team_id,
+                     name != team_names_.end() ? name->second : ""});
+            }
+        }
+        emit(jerseys);
     }
 
 }  // namespace k1sim::module

@@ -1,6 +1,7 @@
 #ifndef K1SIM_MODULE_SUPERVISOR_SUPERVISORCONFIG_HPP
 #define K1SIM_MODULE_SUPERVISOR_SUPERVISORCONFIG_HPP
 
+#include <map>
 #include <string>
 #include <vector>
 #include <yaml-cpp/yaml.h>
@@ -128,6 +129,20 @@ namespace k1sim::module::supervisor {
         }
 
         return cfg;
+    }
+
+    // Team number -> name from a GameController teams.yaml. Missing or unreadable: empty.
+    inline std::map<int, std::string> load_team_names(const std::string& path) {
+        std::map<int, std::string> names;
+        try {
+            for (const auto& team : YAML::LoadFile(path)) {
+                names[team["number"].as<int>()] = team["name"].as<std::string>();
+            }
+        }
+        catch (const std::exception&) {
+            names.clear();
+        }
+        return names;
     }
 
 }  // namespace k1sim::module::supervisor

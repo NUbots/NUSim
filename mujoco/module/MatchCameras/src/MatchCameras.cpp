@@ -10,6 +10,7 @@
 #include "module/Camera/src/OffscreenContext.hpp"
 #include "module/Camera/src/SharedImageWriter.hpp"
 #include "module/MatchCameras/src/GpuEglContext.hpp"
+#include "shared/sim/Livery.hpp"
 #include "shared/sim/RobotIdentity.hpp"
 #include "shared/util/Config.hpp"
 #include "shared/util/RobotRoster.hpp"
@@ -118,6 +119,7 @@ namespace k1sim::module {
         mjr_defaultContext(&con);
         mjr_makeContext(model, &con, mjFONTSCALE_150);
         mjr_setBuffer(mjFB_OFFSCREEN, &con);
+        livery::JerseyUploader jerseys(model);
 
         const mjrRect viewport{0, 0, cfg.width, cfg.height};
         const std::size_t row_bytes = static_cast<std::size_t>(cfg.width) * 3;
@@ -140,6 +142,7 @@ namespace k1sim::module {
         while (running_.load(std::memory_order_acquire)) {
             {
                 std::lock_guard<std::mutex> lock(*handles_.mutex);
+                jerseys.refresh(model, &con, handles_.livery_generation);
                 mjv_updateScene(model, data, &opt, nullptr, &cam, mjCAT_ALL, &scn);
                 for (auto& camera : cameras) {
                     cam.fixedcamid = camera.id;

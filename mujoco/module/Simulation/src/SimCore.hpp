@@ -45,8 +45,10 @@ namespace k1sim {
             // Per-robot spawn (x, y, yaw), main robot first, from a --game; robots must equal its
             // size. Empty = the main robot spawns at its keyframe and extras on a default grid.
             std::vector<std::array<double, 3>> spawns;
-            int state_publish_divisor = 20;    // physics steps per SimStateUpdate
-            double resync_threshold   = 0.05;  // seconds behind schedule before the deadline resyncs
+            int state_publish_divisor = 20;  // physics steps per SimStateUpdate
+            // Team logos to load as textures "team_logo_<number>", from <logo_dir>/<number>.png (empty = none)
+            std::string logo_dir;
+            double resync_threshold = 0.05;  // seconds behind schedule before the deadline resyncs
 
             // Ground-contact override, applied to the geom named "floor" after the model loads.
             //
@@ -104,6 +106,9 @@ namespace k1sim {
         std::mutex& mutex() noexcept {
             return mutex_;
         }
+        // Overwrites a texture's pixels (its full size) and, if material >= 0, a material's colour, under the physics
+        // lock: the jersey painter's writes, the only changes to the model after load.
+        void repaint(int texture, const std::vector<unsigned char>& pixels, int material, const float rgba[4]);
         // Pausing stops stepping; state snapshots keep flowing so consumers see a frozen world.
         void set_paused(bool paused) noexcept {
             paused_.store(paused, std::memory_order_release);
