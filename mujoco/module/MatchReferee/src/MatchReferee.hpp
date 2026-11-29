@@ -53,6 +53,7 @@ namespace k1sim::module {
         double last_sim_time_ = 0.0;
         double unspent_ms_    = 0.0;
         int connected_        = 0;
+        std::map<int, std::string> team_names_;  // team number -> name, from the GameController's teams.yaml
         std::chrono::steady_clock::time_point next_control_{};
         std::chrono::steady_clock::time_point next_report_{};
     };

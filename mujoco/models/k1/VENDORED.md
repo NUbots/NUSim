@@ -64,6 +64,22 @@ full `robots/K1/meshes/` directory, which also contains meshes for the
    primitives 10/10). All other body collision primitives (trunk box +
    cylinder, shoulder/thigh/knee/shank) carry the same `2/1` mask for the
    same reason; the feet keep their original setup (walking-verified).
+7. **Livery.** Upstream paints every link one flat colour (white trunk, black
+   everything else), and the collision primitives above were drawn opaque
+   white over the meshes. The visual geoms now use `meshes/livery/*.stl`:
+   the upstream STLs (still vendored unmodified, as the generator's input)
+   cut into paint regions by `generate_livery.py`, coloured by `k1_*`
+   materials to match the real K1: white chest, charcoal shell and pelvis,
+   dark mechanics and soles, dark BOOSTER logo, orange rings on the
+   shoulder, hip and knee motors and orange ankle crosses. The shoulder ring
+   is kept thin: a thick one (dark disc in an orange ring) was detected as a
+   ball by NUbots' Yolo. The chest (`meshes/livery/Trunk_jersey.obj`) has
+   box-projected texture coordinates into the `k1_jersey` texture, whose
+   layout is `meshes/livery/Trunk_jersey.json`; module::Simulation paints
+   each robot's copy with its jersey colour, player number and team logo
+   during a game. The collision primitives are invisible (alpha 0).
+   Visual geoms are `density="0"` and `contype/conaffinity="0"`, so mass,
+   inertia, contacts and a 1 s rollout are bit-identical to before.
 
 ## Keyframe derivation and settle verification
 

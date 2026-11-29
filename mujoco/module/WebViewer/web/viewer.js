@@ -1044,7 +1044,9 @@ function buildScene(description) {
     mesh.castShadow = !isGround && !marking && !isCollision && (isBall || geom.rgba[3] > 0.5);
     mesh.receiveShadow = !isCollision;
     mesh.userData.collision = isCollision;
-    mesh.userData.shell = geom.type === 'mesh' && !isCollision && 0.2126 * geom.rgba[0] + 0.7152 * geom.rgba[1] + 0.0722 * geom.rgba[2] > 0.5;
+    // the parts the team colour goes on: a "jersey" material, else (models without one) the light mesh shells
+    const jerseyPart = geom.mat ? geom.mat.endsWith('jersey') : 0.2126 * geom.rgba[0] + 0.7152 * geom.rgba[1] + 0.0722 * geom.rgba[2] > 0.5;
+    mesh.userData.shell = geom.type === 'mesh' && !isCollision && jerseyPart;
     mesh.visible = !isCollision || showCollision;
     if (marking) mesh.position.z += 0.003;
 
@@ -1417,7 +1419,8 @@ function applyRoster(game) {
   for (const robot of game.robots) {
     const body = bodyObjects.findIndex((object) => object.name === robot.body);
     if (body < 0) continue;
-    const colour = teamColour(game, robot.side);
+    // the robot's own jersey colour (a goalkeeper's differs from the field players')
+    const colour = robot.colour === undefined ? teamColour(game, robot.side) : GC_COLOURS[robot.colour % GC_COLOURS.length];
     const key = `${robot.player}|${robot.penalty}|${robot.penaltySecs}|${colour}`;
     let entry = rosterLabels.get(robot.body);
     if (entry && entry.key === key) continue;

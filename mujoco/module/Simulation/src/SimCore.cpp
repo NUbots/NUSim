@@ -4,7 +4,10 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <random>
 #include <stdexcept>
 
@@ -98,9 +101,60 @@ namespace k1sim {
         // every existing name-based lookup) stay valid. Extra copies' keyframes are dropped;
         // the parent scene's keyframes zero-pad the new free joints, landing each copy at
         // its attachment frame.
+        // The robot's collision primitives (contype 2, conaffinity 1) touch the floor, ball and goals but not each
+        // other. Robot k also gets its own contype bit, and every other robot's bit in conaffinity: robots collide
+        // with each other, and still never with themselves.
+        void separate_robot_collisions(mjModel* m, int robots) {
+            constexpr int FIRST_ROBOT_BIT = 2;
+            int all_robots                = 0;
+            for (int k = 0; k < robots; ++k) {
+                all_robots |= 1 << (FIRST_ROBOT_BIT + k);
+            }
+            for (int g = 0; g < m->ngeom; ++g) {
+                if (m->geom_contype[g] != 2 || m->geom_conaffinity[g] != 1) {
+                    continue;
+                }
+                const char* root = mj_id2name(m, mjOBJ_BODY, m->body_rootid[m->geom_bodyid[g]]);
+                int k            = -1;
+                if (root != nullptr && std::strcmp(root, "Trunk") == 0) {
+                    k = 0;
+                }
+                else if (root != nullptr && std::sscanf(root, "sub%d_Trunk", &k) != 1) {
+                    k = -1;
+                }
+                if (k < 0 || k >= robots) {
+                    continue;
+                }
+                const int bit = 1 << (FIRST_ROBOT_BIT + k);
+                m->geom_contype[g] |= bit;
+                m->geom_conaffinity[g] |= all_robots & ~bit;
+            }
+        }
+
         // extras[k - 1] is the attachment position of copy k (empty for a single robot).
+        // Adds each <logo_dir>/<number>.png as an RGBA texture "team_logo_<number>", for the jersey painter.
+        void add_team_logos(mjSpec* scene, const std::string& logo_dir) {
+            std::error_code ec;
+            if (logo_dir.empty() || !std::filesystem::is_directory(logo_dir, ec)) {
+                return;
+            }
+            for (const auto& entry : std::filesystem::directory_iterator(logo_dir, ec)) {
+                const auto stem = entry.path().stem().string();
+                if (entry.path().extension() != ".png" || stem.empty()
+                    || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+                    continue;
+                }
+                mjsTexture* texture = mjs_addTexture(scene);
+                mjs_setName(texture->element, ("team_logo_" + std::to_string(std::stoi(stem))).c_str());
+                mjs_setString(texture->file, std::filesystem::absolute(entry.path()).c_str());
+                texture->type     = mjTEXTURE_2D;
+                texture->nchannel = 4;
+            }
+        }
+
         mjModel* load_multi_robot_model(const std::string& scene_path,
                                         const std::vector<std::array<double, 3>>& extras,
+                                        const std::string& logo_dir,
                                         char* error,
                                         int error_sz) {
             mjSpec* scene = mj_parseXML(scene_path.c_str(), nullptr, error, error_sz);
@@ -141,6 +195,8 @@ namespace k1sim {
                 mj_deleteSpec(robot);
             }
 
+            add_team_logos(scene, logo_dir);
+
             // Put the ball body's origin on its sphere (see freebody::reorigin_body_at_geom)
             const auto ball_offset = freebody::reorigin_body_at_geom(scene, "ball", "ball");
 
@@ -152,6 +208,9 @@ namespace k1sim {
             }
             mj_deleteSpec(scene);
             freebody::shift_reoriginated_keyframes(m, mj_name2id(m, mjOBJ_BODY, "ball"), ball_offset);
+            if (!extras.empty()) {
+                separate_robot_collisions(m, static_cast<int>(extras.size()) + 1);
+            }
             return m;
         }
 
@@ -232,7 +291,7 @@ namespace k1sim {
             const auto pose = spawn_pose(k);
             extras.push_back({pose[0], pose[1], pose[2]});
         }
-        m_ = load_multi_robot_model(resolved, extras, error, sizeof(error));
+        m_ = load_multi_robot_model(resolved, extras, config_.logo_dir, error, sizeof(error));
 
         // Throws if any joint/actuator is missing or there is no free root joint.
         for (auto& robot : robot_contexts_) {
@@ -888,8 +947,19 @@ namespace k1sim {
             const double rtf    = rtf_.load(std::memory_order_acquire);
             const bool free_run = rtf <= 0.0;
             const double period = free_run ? 0.0 : dt / rtf;
+            auto keep_worst     = [](std::atomic<double>& worst, const timespec& from) {
+                timespec now{};
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                const double ms = (to_seconds(now) - to_seconds(from)) * 1000.0;
+                if (ms > worst.load(std::memory_order_relaxed)) {
+                    worst.store(ms, std::memory_order_relaxed);
+                }
+            };
+            timespec before_lock{};
+            clock_gettime(CLOCK_MONOTONIC, &before_lock);
             {
                 std::lock_guard<std::mutex> lock(mutex_);
+                keep_worst(worst_lock_wait_ms_, before_lock);
                 advance_locked();
                 ++window_steps;
                 if (publish_every > 0 && step_count() % publish_every == 0) {
@@ -901,12 +971,15 @@ namespace k1sim {
                 }
             }
             if (snapshot) {
+                timespec before_publish{};
+                clock_gettime(CLOCK_MONOTONIC, &before_publish);
                 if (on_state_) {
                     on_state_(std::make_unique<message::SimStateUpdate>(snapshot->robots.front()));
                 }
                 if (on_batch_) {
                     on_batch_(std::move(snapshot));
                 }
+                keep_worst(worst_publish_ms_, before_publish);
             }
 
             if (!free_run) {
@@ -930,6 +1003,21 @@ namespace k1sim {
                 window_wall_start = to_seconds(wall_now);
                 window_steps      = 0;
             }
+        }
+    }
+
+    void SimCore::repaint(int texture, const std::vector<unsigned char>& pixels, int material, const float rgba[4]) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (texture < 0 || texture >= m_->ntex) {
+            return;
+        }
+        const std::size_t size =
+            static_cast<std::size_t>(m_->tex_width[texture]) * m_->tex_height[texture] * m_->tex_nchannel[texture];
+        if (pixels.size() == size) {
+            std::copy(pixels.begin(), pixels.end(), m_->tex_data + m_->tex_adr[texture]);
+        }
+        if (material >= 0 && material < m_->nmat) {
+            std::copy(rgba, rgba + 4, m_->mat_rgba + 4 * material);
         }
     }
 

@@ -23,6 +23,7 @@
 #include "shared/k1/BoosterApi.hpp"
 #include "shared/message/Commands.hpp"
 #include "shared/message/SimMessages.hpp"
+#include "shared/sim/Livery.hpp"
 #include "shared/util/Config.hpp"
 #include "shared/util/RobotRoster.hpp"
 
@@ -93,10 +94,12 @@ namespace k1sim::module {
 
         // Cached from SimHandles (Trigger<SimHandles, MainThread>, set once after the
         // model loads). model/data/mutex are owned by module::Simulation.
-        const mjModel* g_model              = nullptr;
-        mjData* g_data                      = nullptr;
-        std::mutex* g_mutex                 = nullptr;
-        std::atomic<double>* g_measured_rtf = nullptr;
+        const mjModel* g_model                          = nullptr;
+        mjData* g_data                                  = nullptr;
+        std::mutex* g_mutex                             = nullptr;
+        std::atomic<double>* g_measured_rtf             = nullptr;
+        std::atomic<std::uint64_t>* g_livery_generation = nullptr;
+        std::unique_ptr<livery::JerseyUploader> g_jerseys;  // made with the render context
 
         // Cached from SimStateUpdate (50 Hz) — overlay text only, never used for
         // anything physics-critical, so plain atomics without the sim mutex are fine.
@@ -903,15 +906,17 @@ namespace k1sim::module {
                 return;
             }
 
-            g_model        = handles.model;
-            g_data         = handles.data;
-            g_mutex        = handles.mutex;
-            g_measured_rtf = handles.measured_rtf;
-            g_paused       = handles.paused;
+            g_model             = handles.model;
+            g_data              = handles.data;
+            g_mutex             = handles.mutex;
+            g_measured_rtf      = handles.measured_rtf;
+            g_paused            = handles.paused;
+            g_livery_generation = handles.livery_generation;
 
             if (window != nullptr && !scene_ready && g_model != nullptr) {
                 mjv_makeScene(g_model, &scn, 2000);
                 mjr_makeContext(g_model, &con, mjFONTSCALE_150);
+                g_jerseys = std::make_unique<livery::JerseyUploader>(g_model);
                 // mjv_defaultCamera (Startup) doesn't know the model's scale; now
                 // that it's loaded, frame the free camera on it (lookat/distance
                 // from the compiled model extent) so the scene isn't clipped or
@@ -1057,6 +1062,9 @@ namespace k1sim::module {
                     else {
                         mju_zero(g_data->xfrc_applied + 6 * pert.select, 6);
                     }
+                }
+                if (g_jerseys != nullptr) {
+                    g_jerseys->refresh(g_model, &con, g_livery_generation);
                 }
                 mjv_updateScene(g_model, g_data, &opt, &pert, &cam, mjCAT_ALL, &scn);
                 if (!video) {

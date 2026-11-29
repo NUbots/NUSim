@@ -15,6 +15,7 @@
 #include "module/Camera/src/SharedImageWriter.hpp"
 #include "module/Camera/src/SharedPoseWriter.hpp"
 #include "shared/sim/HeadPose.hpp"
+#include "shared/sim/Livery.hpp"
 #include "shared/util/Config.hpp"
 
 namespace k1sim::module {
@@ -182,6 +183,7 @@ namespace k1sim::module {
         mjr_defaultContext(&con);
         mjr_makeContext(model, &con, mjFONTSCALE_150);
         mjr_setBuffer(mjFB_OFFSCREEN, &con);
+        livery::JerseyUploader jerseys(model);
 
         const mjrRect viewport{0, 0, cfg.width, cfg.height};
         std::vector<unsigned char> raw(frame_bytes);      // mjr_readPixels output: bottom-up (OpenGL convention)
@@ -223,6 +225,7 @@ namespace k1sim::module {
             mjtNum base_q[4]{1, 0, 0, 0};  // wxyz, free-joint qpos[3:7]
             {
                 std::lock_guard<std::mutex> lock(*sim_mutex);
+                jerseys.refresh(model, &con, handles_.livery_generation);
                 mjv_updateScene(model, data, &opt, nullptr, &cam, mjCAT_ALL, &scn);
                 if (pose_writer != nullptr) {
                     for (int i = 0; i < 3; ++i) {
