@@ -74,23 +74,6 @@ namespace k1sim::module {
             return cfg;
         }
 
-        // Team number -> name from the GameController's teams.yaml. Missing or unreadable: empty.
-        std::map<int, std::string> load_team_names(std::string path) {
-            std::map<int, std::string> names;
-            if (path.empty()) {
-                path = K1SIM_GC_CONFIG_DIR "/teams.yaml";  // the GameController's own
-            }
-            try {
-                for (const auto& team : YAML::LoadFile(path)) {
-                    names[team["number"].as<int>()] = team["name"].as<std::string>();
-                }
-            }
-            catch (const std::exception&) {
-                names.clear();
-            }
-            return names;
-        }
-
     }  // namespace
 
     Supervisor::Supervisor(std::unique_ptr<NUClear::Environment> environment) : Reactor(std::move(environment)) {
@@ -98,12 +81,13 @@ namespace k1sim::module {
         // Loaded eagerly (constructor body, not Startup) so everything is known before the listener starts.
         SupervisorConfig cfg = build_config();
         const bool enabled   = cfg.enabled || cli().gamecontroller || cli().referee;
-        const int gc_port    = cfg.gc_port;
+        const int gc_port    = gc::CONTROL_PORT;
         const std::chrono::milliseconds listen_timeout(cfg.listen_timeout_ms);
         const std::string ball_body_name = cfg.ball.body;
         const std::string ball_geom_name = cfg.ball.geom;
-        team_names_                      = load_team_names(cfg.teams_file);
-        logic_                           = std::make_unique<SupervisorLogic>(std::move(cfg));
+        team_names_ =
+            supervisor::load_team_names(!cfg.teams_file.empty() ? cfg.teams_file : K1SIM_GC_CONFIG_DIR "/teams.yaml");
+        logic_ = std::make_unique<SupervisorLogic>(std::move(cfg));
 
         on<Trigger<message::SimHandles>>().then([this](const message::SimHandles& handles) {
             placed_robot_ = handles.placed_robot;
@@ -254,16 +238,26 @@ namespace k1sim::module {
             const gc::Robot& info =
                 parsed.teams[static_cast<std::size_t>(side)].players[static_cast<std::size_t>(rc.player_id) - 1];
             message::GameState::Robot robot;
-            robot.body   = rc.body;
-            robot.side   = side;
-            robot.player = rc.player_id;
+            robot.body           = rc.body;
+            robot.side           = side;
+            robot.player         = rc.player_id;
+            const gc::Team& team = parsed.teams[static_cast<std::size_t>(side)];
+            robot.colour =
+                static_cast<int>(team.goalkeeper == rc.player_id ? team.goalkeeper_colour : team.field_player_colour);
+            robot.team = team.team_id;
             if (info.penalty_state != gc::PenaltyState::UNPENALISED) {
                 robot.penalty      = gc::penalty_state_name(info.penalty_state);
                 robot.penalty_secs = info.penalised_time_left;
             }
             game->robots.push_back(robot);
         }
+        auto jerseys = std::make_unique<message::Jerseys>();
+        for (const auto& robot : game->robots) {
+            jerseys->robots.push_back(
+                {robot.body, robot.colour, robot.player, robot.team, robot.side == 0 ? game->left : game->right});
+        }
         emit(game);
+        emit(jerseys);
 
         const mjModel* m      = model_.load(std::memory_order_acquire);
         mjData* d             = data_.load(std::memory_order_acquire);

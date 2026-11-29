@@ -34,8 +34,9 @@ namespace k1sim::module {
             for (std::size_t i = 0; i < game.robots.size(); ++i) {
                 const auto& robot = game.robots[i];
                 json << (i > 0 ? "," : "") << "{\"body\":" << WebStream::quote(robot.body) << ",\"side\":" << robot.side
-                     << ",\"player\":" << robot.player << ",\"penalty\":" << WebStream::quote(robot.penalty)
-                     << ",\"penaltySecs\":" << robot.penalty_secs << "}";
+                     << ",\"player\":" << robot.player << ",\"colour\":" << robot.colour
+                     << ",\"penalty\":" << WebStream::quote(robot.penalty) << ",\"penaltySecs\":" << robot.penalty_secs
+                     << "}";
             }
             json << "]}";
             return json.str();

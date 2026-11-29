@@ -86,7 +86,8 @@ namespace k1sim::message {
     };
 
     // Emitted once by module::Simulation after the model is loaded. The mutex guards
-    // mjData; mjModel is immutable after load. Pointers are valid Startup->Shutdown.
+    // mjData, and the only parts of mjModel that change after load: the robots' jersey
+    // textures and logo colours (see shared/sim/Livery.hpp). Pointers are valid Startup->Shutdown.
     // What the referee (RoboCup GameController) last announced. Emitted by module::Supervisor for every packet it
     // accepts; shown on the browser viewer's scoreboard.
     struct GameState {
@@ -108,8 +109,23 @@ namespace k1sim::message {
             std::string body;      // its root body in the model
             int side   = 0;        // 0 = left team, 1 = right team
             int player = 1;        // player number, starting at 1
+            int colour = 0;        // its jersey colour, GameController numbering (the goalkeeper's own colour)
+            int team   = 0;        // its team's number (config/teams/<team>.png is the team's logo)
             std::string penalty;   // empty while in play, else the reason (e.g. "PLAYER_PUSHING")
             int penalty_secs = 0;  // estimated seconds until the penalty ends
+        };
+        std::vector<Robot> robots;
+    };
+
+    // What each robot's jersey shows, from the GameController's packets (module::Supervisor following a
+    // GameController, module::MatchReferee running one). module::Simulation paints the jerseys from it.
+    struct Jerseys {
+        struct Robot {
+            std::string body;       // its root body in the model
+            int colour = 0;         // GameController numbering (0 blue, 1 red, ...)
+            int number = 1;         // player number
+            int team   = 0;         // team number: config/teams/<team>.png is the team's logo
+            std::string team_name;  // written on the front when there is no logo
         };
         std::vector<Robot> robots;
     };
@@ -136,6 +152,8 @@ namespace k1sim::message {
         std::mutex* mutex                 = nullptr;
         std::atomic<double>* measured_rtf = nullptr;
         std::atomic<bool>* paused         = nullptr;  // physics is paused (see SimPauseRequest)
+        // Counts jersey repaints; renderers re-upload the jersey textures when it moves (livery::JerseyUploader)
+        std::atomic<std::uint64_t>* livery_generation = nullptr;
         // Caller holds mutex. Clear the relocated robot's controller and signal its reset.
         std::function<void(int)> placed_robot;
         // Acquires mutex internally; call before acquiring the physics lock.
