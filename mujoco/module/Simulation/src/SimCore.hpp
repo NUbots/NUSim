@@ -45,8 +45,10 @@ namespace k1sim {
             // Per-robot spawn (x, y, yaw), main robot first, from a --game; robots must equal its
             // size. Empty = the main robot spawns at its keyframe and extras on a default grid.
             std::vector<std::array<double, 3>> spawns;
-            int state_publish_divisor = 20;    // physics steps per SimStateUpdate
-            double resync_threshold   = 0.05;  // seconds behind schedule before the deadline resyncs
+            int state_publish_divisor = 20;  // physics steps per SimStateUpdate
+            // Team logos to load as textures "team_logo_<number>", from <logo_dir>/<number>.png (empty = none)
+            std::string logo_dir;
+            double resync_threshold = 0.05;  // seconds behind schedule before the deadline resyncs
 
             // Ground-contact override, applied to the geom named "floor" after the model loads.
             //
@@ -104,6 +106,21 @@ namespace k1sim {
         std::mutex& mutex() noexcept {
             return mutex_;
         }
+        // Overwrites a texture's pixels (its full size) and, if material >= 0, a material's colour, under the physics
+        // lock: the jersey painter's writes, the only changes to the model after load.
+        void repaint(int texture, const std::vector<unsigned char>& pixels, int material, const float rgba[4]);
+        // Pausing stops stepping; state snapshots keep flowing so consumers see a frozen world.
+        void set_paused(bool paused) noexcept {
+            paused_.store(paused, std::memory_order_release);
+        }
+        std::atomic<bool>& paused() noexcept {
+            return paused_;
+        }
+        // Real-time factor from now on; <= 0 free-runs.
+        void set_rtf(double rtf) noexcept {
+            rtf_.store(rtf, std::memory_order_release);
+        }
+
         std::atomic<double>& measured_rtf() noexcept {
             return measured_rtf_;
         }
@@ -147,6 +164,13 @@ namespace k1sim {
         }
         uint64_t dropped_deadlines() const noexcept {
             return dropped_deadlines_.load(std::memory_order_relaxed);
+        }
+        // Longest wait for the sim mutex and longest state publish since the last call, in ms.
+        double take_worst_lock_wait_ms() noexcept {
+            return worst_lock_wait_ms_.exchange(0.0, std::memory_order_relaxed);
+        }
+        double take_worst_publish_ms() noexcept {
+            return worst_publish_ms_.exchange(0.0, std::memory_order_relaxed);
         }
 
     private:
@@ -199,11 +223,14 @@ namespace k1sim {
         std::array<char, 36> session_id_{};
         mutable std::mutex mutex_;
         std::atomic<double> measured_rtf_{0.0};
+        std::atomic<bool> paused_{false};
+        std::atomic<double> rtf_{1.0};  // live real-time factor; starts at config_.rtf
 
         std::atomic<bool> running_{false};
         std::thread thread_;
         std::atomic<uint64_t> step_count_{0};
         std::atomic<uint64_t> dropped_deadlines_{0};
+        std::atomic<double> worst_lock_wait_ms_{0.0}, worst_publish_ms_{0.0};
         std::atomic<uint64_t> physics_ns_{0}, physics_steps_{0};
 
         // Foot-contact CSV (Config::foot_log_path); nullptr when logging is off.
