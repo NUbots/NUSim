@@ -39,7 +39,8 @@ common_flags() {
 
 # Extra flags for interactive/GUI/DDS runs.
 run_flags() {
-    echo -n " --network host --ipc host"
+    # K1SIM_NETWORK_FLAGS replaces the host network, e.g. a match's own docker network (tools/match.py)
+    echo -n " ${K1SIM_NETWORK_FLAGS:---network host --ipc host}"
     if [ -n "${DISPLAY:-}" ]; then
         echo -n " -e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix"
     fi
@@ -111,8 +112,12 @@ case "${1:-}" in
         ensure_image
         [ -x "$REPO/mujoco/$BUILD_DIR/$bin" ] || build
         [ -n "${DISPLAY:-}" ] && xhost +local: > /dev/null 2>&1 || true
+        # -i needs a real stdin tty (docker refuses otherwise), so default to just -t
+        # when stdin isn't one, e.g. running under a tool or in CI.
+        default_tty="-t"
+        [ -t 0 ] && default_tty="-it"
         # shellcheck disable=SC2046
-        docker run -it $(common_flags) $(run_flags) ${K1SIM_RUN_FLAGS:-} "$IMAGE" "./$BUILD_DIR/$bin" "$@"
+        docker run ${K1SIM_DOCKER_TTY:-$default_tty} $(common_flags) $(run_flags) ${K1SIM_RUN_FLAGS:-} "$IMAGE" "./$BUILD_DIR/$bin" "$@"
         ;;
     shell)
         ensure_image
