@@ -118,8 +118,8 @@ tested with less of perception in the loop. Yolo stops altogether once all three
 that module.
 
 A game starts with all three on Truth, and the Testing Room on Vision (`--ground-truth` and `--vision [channels]`
-change that). The **Perception** rows under the Setup panel's summary change them for every NUbots robot during the
-game, without a restart: the launcher rewrites each robot's `perception.yaml`, which NUbots checks every second.
+change that). The **Perception** rows in the Setup panel (under **Change**) change them for every NUbots robot during
+the game, straight away and without a restart: the launcher rewrites each robot's `perception.yaml`, which NUbots checks every second.
 NUbots builds from before the channels have one switch, for the position and the ball together; they follow Truth
 only while both of those are on it, and their perception can't be changed during the game.
 
