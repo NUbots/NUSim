@@ -147,6 +147,14 @@ def register(command):
     )
     command.add_argument("--nubots-target", default="generic", help="the NUbots ./b target that was built")
     command.add_argument(
+        "--home-nubots-target",
+        help="the NUbots build the first team runs (default --nubots-target), e.g. a ./b nubots_snapshot name",
+    )
+    command.add_argument(
+        "--away-nubots-target",
+        help="the NUbots build the second team runs (default --nubots-target), to play one build against another",
+    )
+    command.add_argument(
         "--mode",
         default="game",
         choices=MODES,
@@ -466,12 +474,30 @@ def team_command(name, robot, slot, directory):
     ]  # fmt: skip
 
 
+def target_session(session, nubots_target):
+    """Where the session's config files for one NUbots build are: each build gets its own, made from its config, as
+    two versions of NUbots can read different keys."""
+    return session / f"nubots-{nubots_target}"
+
+
+def write_target_configs(session, nubots_target, vision_device):
+    """The session's config files for one NUbots build."""
+    directory = target_session(session, nubots_target)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "FieldDescription.yaml").write_text(field_description(nubots_target))
+    (directory / "NUSimGroundTruth.yaml").write_text(ground_truth_config(nubots_target))
+    (directory / "RobotCommunication.yaml").write_text(robot_communication(nubots_target))
+    (directory / "Yolo.yaml").unlink(missing_ok=True)
+    yolo_config(vision_device, nubots_target, directory)
+
+
 def nubots_command(robot, role, directory, session, nubots_target, ground_truth, first_team):
     """NUbots' role for one robot."""
     (directory / "NUSimCamera.yaml").write_text(CAMERA.format(segment=camera_segment(robot)))
+    configs = target_session(session, nubots_target)
     # NUbots' field frame has its own goal on +x. The first team defends the sim's -x goal.
     yaw = math.pi if first_team else 0.0
-    truth = (session / "NUSimGroundTruth.yaml").read_text()
+    truth = (configs / "NUSimGroundTruth.yaml").read_text()
     for key, value in (
         ("ground_truth", "true"),
         ("world_to_field_yaw", yaw),
@@ -493,11 +519,11 @@ def nubots_command(robot, role, directory, session, nubots_target, ground_truth,
         "--volume", f"nubots_{nubots_target}_{user}_build:{CONTAINER_BUILD}",
         "--volume", f"{directory}:/robot:ro",
         "--volume", f"{directory}/NUSimCamera.yaml:{CONTAINER_BUILD}/config/NUSimCamera.yaml:ro",
-        "--volume", f"{session}/FieldDescription.yaml:{CONTAINER_BUILD}/config/FieldDescription.yaml:ro",
-        "--volume", f"{session}/RobotCommunication.yaml:{CONTAINER_BUILD}/config/RobotCommunication.yaml:ro",
+        "--volume", f"{configs}/FieldDescription.yaml:{CONTAINER_BUILD}/config/FieldDescription.yaml:ro",
+        "--volume", f"{configs}/RobotCommunication.yaml:{CONTAINER_BUILD}/config/RobotCommunication.yaml:ro",
         *truth_mount,
-        *(["--volume", f"{session}/Yolo.yaml:{CONTAINER_BUILD}/config/Yolo.yaml:ro"]
-          if (session / "Yolo.yaml").exists() else []),
+        *(["--volume", f"{configs}/Yolo.yaml:{CONTAINER_BUILD}/config/Yolo.yaml:ro"]
+          if (configs / "Yolo.yaml").exists() else []),
         # Extra config overrides for every robot, e.g. a module's yaml with log_level: DEBUG:
         # K1SIM_ROBOT_MOUNTS="/abs/FieldPlayer.yaml:config/FieldPlayer.yaml,..."
         *(flag for mount in filter(None, os.environ.get("K1SIM_ROBOT_MOUNTS", "").split(","))
@@ -523,7 +549,7 @@ def interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
-def run_once(setup, session, nubots_target, headless, rtf, web):
+def run_once(setup, session, nubots_targets, headless, rtf, web):
     """One sim session with its robots. Returns the window's next setup, or None once the sim just exits."""
     mode = setup["mode"]
     stop_containers(roster(3))  # from a run that didn't finish, whatever its size
@@ -604,14 +630,17 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
                 index % setup["game"],  # its slot in its team's lineup
                 roles[0] if first_team else roles[1],
                 session,
-                nubots_target,
+                nubots_targets[0] if first_team else nubots_targets[1],
                 setup["ground_truth"],
                 first_team,
             )
             if process is not None:
                 processes[robot["robot_id"]] = process
         if robots:
-            names = [codebase if codebase != "NUbots" else role for codebase, role in zip(codebases, roles)]
+            names = [
+                codebase if codebase != "NUbots" else f"{role} ({target})"
+                for codebase, role, target in zip(codebases, roles, nubots_targets)
+            ]
             print(
                 f"{len(robots)} robots starting ({names[0]} v {names[1]}). Logs are in {session}/robot<id>/log",
                 flush=True,
@@ -677,6 +706,8 @@ def run(
     home_role,
     away_role,
     nubots_target,
+    home_nubots_target,
+    away_nubots_target,
     mode,
     ground_truth,
     vision,
@@ -702,11 +733,10 @@ def run(
 
     session = MUJOCO / build_dir() / "match"
     session.mkdir(parents=True, exist_ok=True)
-    (session / "FieldDescription.yaml").write_text(field_description(nubots_target))
-    (session / "NUSimGroundTruth.yaml").write_text(ground_truth_config(nubots_target))
-    (session / "RobotCommunication.yaml").write_text(robot_communication(nubots_target))
-    (session / "Yolo.yaml").unlink(missing_ok=True)
-    yolo_config(vision_device, nubots_target, session)
+    # Each team can run its own NUbots build, to play one version of the stack against another
+    nubots_targets = (home_nubots_target or nubots_target, away_nubots_target or nubots_target)
+    for target in dict.fromkeys(nubots_targets):
+        write_target_configs(session, target, vision_device)
 
     # Closing the terminal or killing this script mustn't leave containers behind.
     signal.signal(signal.SIGTERM, interrupt)
@@ -723,8 +753,10 @@ def run(
         if codebase not in available:
             sys.exit(f"error: {codebase} can't be started here. Available: {', '.join(available)}")
 
-    roles = available_roles(nubots_target)
+    roles = available_roles(nubots_targets[0])
     game_role = next((role for role in NUBOTS_GAME_ROLES if role in roles), "nusim/behaviour")
+    if nubots_targets[1] != nubots_targets[0] and game_role not in available_roles(nubots_targets[1]):
+        sys.exit(f"error: the NUbots {nubots_targets[1]} build has no bin/{game_role}, which the game runs")
     setup = dict(
         game=game,
         mode=mode,
@@ -743,7 +775,7 @@ def run(
     )
     try:
         while setup is not None:
-            setup = run_once(setup, session, nubots_target, headless, rtf, web)
+            setup = run_once(setup, session, nubots_targets, headless, rtf, web)
     except KeyboardInterrupt:
         pass
     finally:
