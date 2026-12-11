@@ -289,6 +289,12 @@ def robot_communication(nubots_target):
     return set_key(text, "log_level", os.environ.get("K1SIM_ROBOT_COMMS_LOG", "INFO"))
 
 
+def nuclear_net(nubots_target):
+    """NUbots' NUClearNet.yaml on the match network's broadcast address. Multicast from the docker network doesn't
+    reach the host, so NUsight connects with --address set to this address."""
+    return set_key(nubots_config(nubots_target, "NUClearNet.yaml"), "address", broadcast_address())
+
+
 def set_key(text, key, value):
     """A config file's text with one top-level key set, added if the file doesn't have it."""
     line = f"{key}: {value}"
@@ -487,6 +493,7 @@ def write_target_configs(session, nubots_target, vision_device):
     (directory / "FieldDescription.yaml").write_text(field_description(nubots_target))
     (directory / "NUSimGroundTruth.yaml").write_text(ground_truth_config(nubots_target))
     (directory / "RobotCommunication.yaml").write_text(robot_communication(nubots_target))
+    (directory / "NUClearNet.yaml").write_text(nuclear_net(nubots_target))
     (directory / "Yolo.yaml").unlink(missing_ok=True)
     yolo_config(vision_device, nubots_target, directory)
 
@@ -505,6 +512,9 @@ def nubots_command(robot, role, directory, session, nubots_target, ground_truth,
     ):
         truth = set_key(truth, key, value)
     (directory / "NUSimGroundTruth.yaml").write_text(truth)
+    # Named for NUsight, which would otherwise show the container's id
+    name = '"robot{}-team{}-p{}"'.format(robot["robot_id"], robot["team_id"], robot["player_id"])
+    (directory / "NUClearNet.yaml").write_text(set_key((configs / "NUClearNet.yaml").read_text(), "name", name))
     truth_config = f"{CONTAINER_BUILD}/config/NUSimGroundTruth.yaml"
     truth_mount = ["--volume", f"{directory}/NUSimGroundTruth.yaml:{truth_config}:ro"] if ground_truth else []
 
@@ -521,6 +531,8 @@ def nubots_command(robot, role, directory, session, nubots_target, ground_truth,
         "--volume", f"{directory}/NUSimCamera.yaml:{CONTAINER_BUILD}/config/NUSimCamera.yaml:ro",
         "--volume", f"{configs}/FieldDescription.yaml:{CONTAINER_BUILD}/config/FieldDescription.yaml:ro",
         "--volume", f"{configs}/RobotCommunication.yaml:{CONTAINER_BUILD}/config/RobotCommunication.yaml:ro",
+        # Over the role's own NUClearNet.yaml, which takes precedence over config/NUClearNet.yaml
+        "--volume", f"{directory}/NUClearNet.yaml:{CONTAINER_BUILD}/config/bin/{role}/NUClearNet.yaml:ro",
         *truth_mount,
         *(["--volume", f"{configs}/Yolo.yaml:{CONTAINER_BUILD}/config/Yolo.yaml:ro"]
           if (configs / "Yolo.yaml").exists() else []),
