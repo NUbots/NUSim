@@ -119,26 +119,13 @@
           <geom class="visual" material="k1_joint" mesh="Head_2_joint"/>
           <geom size="0.07" pos="0.01 0 0.09" type="sphere" contype="2" conaffinity="1" rgba="0.92 0.92 0.93 0.0"/>
           <!--
-            WS-Camera: head RGB camera for module::Camera's offscreen render ->
-            NUbots K1Camera shared-memory bridge (config/camera.yaml). Mounted
-            just in front of the Head_2 face mesh (front face vertices reach
-            x~=0.063 at this height; verified via the mesh's own STL bounds),
-            centred laterally (y=0) at the vertical mid-point of the front face
-            plate (z~=0.089, mesh z-range there is [0.049, 0.129]). xyaxes picks
-            the camera's local X/Y axes directly in the Head_2 (=body, at head
-            yaw/pitch=0) frame: X=(0,-1,0) is image-right = the robot's right
-            (left is +Y here), Y=(0,0,1) is image-up = world-up when the head is
-            level; the implied Z = X x Y = (-1,0,0) puts the view direction
-            (-Z) at body +X, i.e. straight ahead -- this repo's own convention,
-            confirmed three ways: the kickoff keyframe's comment ("rotation 0
-            => facing +x"), the feet's toe-forward geometry (foot box offset
-            +x), and Left/Right arm y-signs (left=+y). fovy=70 (vertical) gives
-            a ~86 deg horizontal FOV at 4:3 -- a modest, ZED-mini-ish wide view;
-            verified level/forward with an offscreen render (host MuJoCo, EGL)
-            of this exact camera at the "ready" keyframe: horizon centred,
-            floor/sky split behaves exactly as predicted from cam_xpos/cam_xmat.
+            Head RGB camera for module::Camera (config/camera.yaml). Position from Booster's K1 URDF
+            (booster_assets robots/K1/K1_22dof.urdf, head_booster_stereo_rgb_joint: xyz 0.060138 0.0351 0.092774
+            in aahead_pitch_link, which is Head_2 here), i.e. the left lens of the stereo pair. Its rpy
+            (-pi/2 0 -pi/2) is the optical frame looking along +x, which these xyaxes give: X = image right
+            (robot's right, -y), Y = image up (+z), view direction -Z = +x.
           -->
-          <camera name="head" pos="0.075 0 0.089" xyaxes="0 -1 0  0 0 1" fovy="95.7"/>
+          <camera name="head" pos="0.060138 0.0351 0.092774" xyaxes="0 -1 0  0 0 1" fovy="95.7"/>
         </body>
       </body>
       <body name="Left_Arm_1" pos="0 0.077 0.1845">
