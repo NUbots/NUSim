@@ -92,6 +92,9 @@ warning_period: 5.0
 
 TEAM_NUMBERS = {name: team["number"] for name, team in TEAMS.items()}
 
+# The parts of NUbots' perception that can each come from the sim's ground truth (NUbots' NUSimGroundTruth.yaml)
+CHANNELS = ("field", "ball", "robots")
+
 
 def team_image(name):
     """Another team's image: match.yaml's, or K1SIM_<INSTALL>_IMAGE's."""
@@ -155,10 +158,17 @@ def register(command):
     command.add_argument(
         "--ground-truth",
         action="store_true",
-        help="robots take their pose and the ball from the sim instead of vision + localisation "
-        "(the default in game mode)",
+        help="robots take their pose, the ball and the other robots from the sim instead of vision + localisation "
+        "(the default in game mode). Each can be changed in the window during the game",
     )
-    command.add_argument("--vision", action="store_true", help="game mode: use vision + localisation after all")
+    command.add_argument(
+        "--vision",
+        nargs="?",
+        const=",".join(CHANNELS),
+        metavar="CHANNELS",
+        help="use vision + localisation after all: for everything, or only the comma-separated channels given "
+        f"({', '.join(CHANNELS)})",
+    )
     command.add_argument(
         "--vision-device",
         default="auto",
@@ -279,6 +289,25 @@ def robot_communication(nubots_target):
     """NUbots' RobotCommunication.yaml, with team messages sent to the match network's broadcast address."""
     text = set_key(nubots_config(nubots_target, "RobotCommunication.yaml"), "broadcast_ip", f'"{broadcast_address()}"')
     return set_key(text, "log_level", os.environ.get("K1SIM_ROBOT_COMMS_LOG", "INFO"))
+
+
+def perception_of(ground_truth, vision, mode):
+    """Which channels start on ground truth: all of them with --ground-truth or in a game, less those --vision names."""
+    on_vision = set(filter(None, (vision or "").split(",")))
+    if on_vision - set(CHANNELS):
+        sys.exit(f"error: --vision takes {', '.join(CHANNELS)}, got {vision}")
+    truth = ground_truth or mode == "game" or bool(on_vision) and on_vision != set(CHANNELS)
+    return {channel: truth and channel not in on_vision for channel in CHANNELS}
+
+
+def set_perception(text, perception):
+    """A NUSimGroundTruth.yaml's text with its channels set. Builds from before the channels had one switch, for the
+    pose and the ball together, which is on only while both are."""
+    block = re.search(r"^ground_truth:[ \t]*(#.*)?\n(?:[ \t]+.*\n?)+", text, flags=re.M)
+    if block:
+        lines = "".join(f"  {channel}: {str(perception[channel]).lower()}\n" for channel in CHANNELS)
+        return text[: block.start()] + "ground_truth:\n" + lines + text[block.end() :]
+    return set_key(text, "ground_truth", str(perception["field"] and perception["ball"]).lower())
 
 
 def set_key(text, key, value):
@@ -428,7 +457,7 @@ def camera_segment(robot):
     return base if robot["robot_id"] == 1 else f"{base}_robot{robot['robot_id']}"
 
 
-def start_robot(codebase, robot, slot, role, session, nubots_target, ground_truth, first_team):
+def start_robot(codebase, robot, slot, role, session, nubots_target, perception, first_team):
     """Start one robot's player in its own container, with its output in robot<id>/log."""
     directory = session / f"robot{robot['robot_id']}"
     directory.mkdir(parents=True, exist_ok=True)
@@ -438,7 +467,7 @@ def start_robot(codebase, robot, slot, role, session, nubots_target, ground_trut
     if "install" in TEAMS[codebase]:
         command = team_command(codebase, robot, slot, directory)
     else:
-        command = nubots_command(robot, role, directory, session, nubots_target, ground_truth, first_team)
+        command = nubots_command(robot, role, directory, session, nubots_target, perception, first_team)
     log = (directory / "log").open("w")
     return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
 
@@ -466,21 +495,38 @@ def team_command(name, robot, slot, directory):
     ]  # fmt: skip
 
 
-def nubots_command(robot, role, directory, session, nubots_target, ground_truth, first_team):
-    """NUbots' role for one robot."""
-    (directory / "NUSimCamera.yaml").write_text(CAMERA.format(segment=camera_segment(robot)))
+def write_ground_truth(directory, session, first_team, perception):
+    """A NUbots robot's NUSimGroundTruth.yaml, read at startup."""
     # NUbots' field frame has its own goal on +x. The first team defends the sim's -x goal.
     yaw = math.pi if first_team else 0.0
-    truth = (session / "NUSimGroundTruth.yaml").read_text()
+    stock = (session / "NUSimGroundTruth.yaml").read_text()
+    truth = set_perception(stock, perception)
     for key, value in (
-        ("ground_truth", "true"),
         ("world_to_field_yaw", yaw),
         ("log_level", os.environ.get("K1SIM_GROUND_TRUTH_LOG", "INFO")),
     ):
         truth = set_key(truth, key, value)
+    # Builds that can change the channels while running check this file (in /robot) every second
+    if re.search(r"^perception_file:", stock, flags=re.M):
+        truth = set_key(truth, "perception_file", "/robot/perception.yaml")
+        write_perception(directory, perception)
     (directory / "NUSimGroundTruth.yaml").write_text(truth)
+
+
+def write_perception(directory, perception):
+    """A NUbots robot's perception.yaml: the channels it is to take from ground truth now. Replaced whole, so the robot
+    never reads half of it."""
+    text = "ground_truth:\n" + "".join(f"  {channel}: {str(perception[channel]).lower()}\n" for channel in CHANNELS)
+    partial = directory / "perception.yaml.tmp"
+    partial.write_text(text)
+    partial.replace(directory / "perception.yaml")
+
+
+def nubots_command(robot, role, directory, session, nubots_target, perception, first_team):
+    """NUbots' role for one robot."""
+    (directory / "NUSimCamera.yaml").write_text(CAMERA.format(segment=camera_segment(robot)))
+    write_ground_truth(directory, session, first_team, perception)
     truth_config = f"{CONTAINER_BUILD}/config/NUSimGroundTruth.yaml"
-    truth_mount = ["--volume", f"{directory}/NUSimGroundTruth.yaml:{truth_config}:ro"] if ground_truth else []
 
     user = getpass.getuser()
     return [
@@ -495,7 +541,7 @@ def nubots_command(robot, role, directory, session, nubots_target, ground_truth,
         "--volume", f"{directory}/NUSimCamera.yaml:{CONTAINER_BUILD}/config/NUSimCamera.yaml:ro",
         "--volume", f"{session}/FieldDescription.yaml:{CONTAINER_BUILD}/config/FieldDescription.yaml:ro",
         "--volume", f"{session}/RobotCommunication.yaml:{CONTAINER_BUILD}/config/RobotCommunication.yaml:ro",
-        *truth_mount,
+        "--volume", f"{directory}/NUSimGroundTruth.yaml:{truth_config}:ro",
         *(["--volume", f"{session}/Yolo.yaml:{CONTAINER_BUILD}/config/Yolo.yaml:ro"]
           if (session / "Yolo.yaml").exists() else []),
         # Extra config overrides for every robot, e.g. a module's yaml with log_level: DEBUG:
@@ -530,6 +576,9 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
 
     request = session / "request.json"
     request.unlink(missing_ok=True)
+    # The window leaves the perception channels it wants here during the game
+    perception_request = session / "perception.json"
+    perception_request.unlink(missing_ok=True)
     (session / "session.json").write_text(json.dumps(setup, indent=2))
 
     run_flags = f"--name {SIM_CONTAINER}"
@@ -596,6 +645,7 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
             print("ERROR: the sim's container didn't start, so no robots were started", flush=True)
             robots = []
         processes = {}
+        nubots_robots = []  # each NUbots robot's directory, for changing its perception
         for index, robot in enumerate(robots):
             first_team = robot["team_id"] == robots[0]["team_id"]
             process = start_robot(
@@ -605,11 +655,13 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
                 roles[0] if first_team else roles[1],
                 session,
                 nubots_target,
-                setup["ground_truth"],
+                setup["perception"],
                 first_team,
             )
             if process is not None:
                 processes[robot["robot_id"]] = process
+            if (codebases[0] if first_team else codebases[1]) == "NUbots":
+                nubots_robots.append(session / f"robot{robot['robot_id']}")
         if robots:
             names = [codebase if codebase != "NUbots" else role for codebase, role in zip(codebases, roles)]
             print(
@@ -621,6 +673,8 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
 
         # Their terminals are hidden, so say when one stops. Roles that need a keyboard can't run here.
         while sim.poll() is None:
+            if perception_request.exists():
+                change_perception(setup, session, perception_request, nubots_robots)
             for robot_id, process in list(processes.items()):
                 if process.poll() is not None:
                     print(f"WARNING: robot {robot_id} stopped, see {session}/robot{robot_id}/log", flush=True)
@@ -641,7 +695,6 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
         "away_role",
         "home_codebase",
         "away_codebase",
-        "ground_truth",
         "field",
         "robots",
     ):
@@ -656,6 +709,23 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
             print(f"WARNING: {setup[key]} can't be started here, using {available[0]}", flush=True)
             setup[key] = available[0]
     return setup
+
+
+def change_perception(setup, session, request, nubots_robots):
+    """Applies the window's perception channels to every NUbots robot, which reloads its NUSimGroundTruth.yaml."""
+    try:
+        wanted = json.loads(request.read_text())
+    except (OSError, json.JSONDecodeError):
+        return  # still being written
+    request.unlink(missing_ok=True)
+    setup["perception"] = {channel: bool(wanted.get(channel, setup["perception"][channel])) for channel in CHANNELS}
+    for directory in nubots_robots:
+        if (directory / "perception.yaml").exists():
+            write_perception(directory, setup["perception"])
+    (session / "session.json").write_text(json.dumps(setup, indent=2))
+    print(
+        "Perception:", ", ".join(f"{c} {'truth' if setup['perception'][c] else 'vision'}" for c in CHANNELS), flush=True
+    )
 
 
 def parse_players(text, game):
@@ -730,7 +800,7 @@ def run(
         mode=mode,
         home_role=home_role or game_role,
         away_role=away_role or game_role,
-        ground_truth=ground_truth or (mode == "game" and not vision),
+        perception=perception_of(ground_truth, vision, mode),
         home_codebase=home_codebase,
         away_codebase=away_codebase,
         home_players=parse_players(home_players, game),

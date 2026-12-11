@@ -810,9 +810,44 @@ namespace k1sim::module::viewer {
                               "%d v %d  \xC2\xB7  %s",
                               state.running.game,
                               state.running.game,
-                              state.running.ground_truth ? "ground truth" : "vision");
+                              k1sim::perception::describe(state.perception).c_str());
             }
             note(font_small_, C_MUTED, summary);
+        }
+        if (state.running.mode != MODE_FREEPLAY) {
+            // Applied to the NUbots robots straight away, without a restart
+            section(font_small_, "PERCEPTION");
+            k1sim::perception::Channels channels       = state.perception;
+            const std::pair<const char*, bool*> rows[] = {{"Own position", &channels.field},
+                                                          {"Ball", &channels.ball},
+                                                          {"Other robots", &channels.robots}};
+            const float h                              = dp(28);
+            const float w                              = dp(76);
+            const float right                          = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            for (const auto& [label, truth] : rows) {
+                ImGui::PushID(label);
+                const float y = ImGui::GetCursorPosY();
+                ImGui::SetCursorPosY(y + (h - ImGui::GetTextLineHeight()) * 0.5f);
+                ImGui::TextUnformatted(label);
+                ImGui::PushFont(font_small_);
+                ImGui::SameLine(right - 2 * w - gap);
+                ImGui::SetCursorPosY(y);
+                if (button("Vision", w, h, *truth ? Kind::Secondary : Kind::Selected)) {
+                    *truth = false;
+                }
+                ImGui::SameLine(0.0f, gap);
+                ImGui::SetCursorPosY(y);
+                if (button("Truth", w, h, *truth ? Kind::Selected : Kind::Secondary)) {
+                    *truth = true;
+                }
+                ImGui::PopFont();
+                ImGui::PopID();
+            }
+            note(font_small_, C_MUTED, "Truth: NUbots robots are given it by the sim instead of using their camera.");
+            if (!(channels == state.perception)) {
+                state.perception    = channels;
+                pending_.perception = channels;
+            }
         }
         if (setup_open_) {
 
@@ -831,8 +866,7 @@ namespace k1sim::module::viewer {
                 ImGui::PushFont(font_small_);
                 if (button(modes[m], third, dp(32), want.mode == m ? Kind::Selected : Kind::Secondary)
                     && want.mode != m) {
-                    want.mode         = m;
-                    want.ground_truth = m == MODE_GAME;  // a game defaults to ground truth
+                    want.mode = m;
                 }
                 ImGui::PopFont();
             }
@@ -904,24 +938,6 @@ namespace k1sim::module::viewer {
                 };
                 team("HOME", C_HOME, &want.home_codebase, &want.home_role);
                 team("AWAY", C_AWAY, &want.away_codebase, &want.away_role);
-
-                section(font_small_, "PERCEPTION");
-                const float half = std::floor((ImGui::GetContentRegionAvail().x - gap) * 0.5f);
-                for (int truth = 0; truth < 2; ++truth) {
-                    if (truth > 0) {
-                        ImGui::SameLine(0.0f, gap);
-                    }
-                    if (button(truth == 0 ? "Vision" : "Ground truth",
-                               half,
-                               dp(32),
-                               want.ground_truth == (truth == 1) ? Kind::Selected : Kind::Secondary)) {
-                        want.ground_truth = truth == 1;
-                    }
-                }
-                note(font_small_,
-                     C_MUTED,
-                     want.ground_truth ? "Robots are given their true position and the ball's."
-                                       : "Robots find themselves and the ball with their own camera.");
             }
 
             section(font_small_, "ENVIRONMENT");

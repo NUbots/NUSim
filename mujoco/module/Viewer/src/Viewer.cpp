@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -24,6 +25,7 @@
 #include "shared/message/Commands.hpp"
 #include "shared/message/SimMessages.hpp"
 #include "shared/sim/Livery.hpp"
+#include "shared/sim/Perception.hpp"
 #include "shared/util/Config.hpp"
 #include "shared/util/RobotRoster.hpp"
 
@@ -136,11 +138,11 @@ namespace k1sim::module {
                 return false;
             }
             const double radius = m->geom_size[3 * post];
-            out.x      = m->body_pos[3 * body];
-            out.y      = m->body_pos[3 * body + 1];
-            out.width  = 2.0 * (std::abs(m->geom_pos[3 * post + 1]) - radius);
-            out.height = m->geom_pos[3 * bar + 2] - radius;
-            out.dir    = out.x >= 0.0 ? 1 : -1;
+            out.x               = m->body_pos[3 * body];
+            out.y               = m->body_pos[3 * body + 1];
+            out.width           = 2.0 * (std::abs(m->geom_pos[3 * post + 1]) - radius);
+            out.height          = m->geom_pos[3 * bar + 2] - radius;
+            out.dir             = out.x >= 0.0 ? 1 : -1;
             return true;
         }
         std::function<void(const message::MatchCommand&)> g_send_match_command;
@@ -207,11 +209,11 @@ namespace k1sim::module {
             ui.running.away_codebase = codebase_index(json.value("away_codebase", std::string("NUbots")));
             ui.running.home_role     = index_of(ui.roles, json.value("home_role", std::string("nusim/behaviour")));
             ui.running.away_role     = index_of(ui.roles, json.value("away_role", std::string("nusim/behaviour")));
-            ui.running.ground_truth  = json.value("ground_truth", false);
             ui.running.field         = index_of(ui.fields, json.value("field", std::string("middle")));
             ui.running.robots        = json.value("robots", 1);
             ui.wanted                = ui.running;
             ui.launcher              = true;
+            ui.perception            = k1sim::perception::read(cli().session);
             if (cli().web) {
                 ui.web_url = "http://" + cli().web_host + ":" + std::to_string(cli().web_port);
             }
@@ -230,10 +232,9 @@ namespace k1sim::module {
         void write_restart_request(const viewer::UIState& ui) {
             static constexpr const char* modes[3] = {"game", "testing", "freeplay"};
             nlohmann::json json;
-            json["mode"]         = modes[ui.wanted.mode];
-            json["game"]         = ui.wanted.game;
-            json["ground_truth"] = ui.wanted.ground_truth;
-            json["robots"]       = ui.wanted.robots;
+            json["mode"]   = modes[ui.wanted.mode];
+            json["game"]   = ui.wanted.game;
+            json["robots"] = ui.wanted.robots;
             if (!ui.codebases.empty()) {
                 json["home_codebase"] = ui.codebases[static_cast<std::size_t>(ui.wanted.home_codebase)].name;
                 json["away_codebase"] = ui.codebases[static_cast<std::size_t>(ui.wanted.away_codebase)].name;
@@ -1080,7 +1081,8 @@ namespace k1sim::module {
                         }
                     }
                     GoalMouth pos_x, neg_x;
-                    if (scored && goal_mouth(g_model, "goal_pos_x", pos_x) && goal_mouth(g_model, "goal_neg_x", neg_x)) {
+                    if (scored && goal_mouth(g_model, "goal_pos_x", pos_x)
+                        && goal_mouth(g_model, "goal_neg_x", neg_x)) {
                         const GoalMouth& goal = g_ball_x_in_play >= 0.0 ? pos_x : neg_x;
                         g_confetti.celebrate(goal.x, goal.y, goal.width, goal.height, goal.dir);
                         g_goal_banner_until = now + std::chrono::milliseconds(2500);
@@ -1125,7 +1127,10 @@ namespace k1sim::module {
                 if (std::chrono::steady_clock::now() < g_goal_banner_until) {
                     // A banner in the middle of the view: the overlay is laid out in a box a little above
                     // the centre.
-                    const mjrRect banner{viewport.left, viewport.bottom + viewport.height * 3 / 5, viewport.width, viewport.height / 5};
+                    const mjrRect banner{viewport.left,
+                                         viewport.bottom + viewport.height * 3 / 5,
+                                         viewport.width,
+                                         viewport.height / 5};
                     mjr_overlay(mjFONT_BIG, mjGRID_TOP, banner, "G O A L !", nullptr, &con);
                 }
 
@@ -1172,6 +1177,17 @@ namespace k1sim::module {
                         write_restart_request(ui);
                         powerplant.shutdown();
                         return;
+                    }
+                    if (ui.launcher) {
+                        if (actions.perception) {
+                            k1sim::perception::request(cli().session, *actions.perception);
+                        }
+                        // The browser viewer can change them too
+                        static auto last_read = std::chrono::steady_clock::now();
+                        if (std::chrono::steady_clock::now() - last_read > std::chrono::seconds(1)) {
+                            last_read     = std::chrono::steady_clock::now();
+                            ui.perception = k1sim::perception::read(cli().session);
+                        }
                     }
                     auto referee = [this](const std::string& action,
                                           const std::string& side,

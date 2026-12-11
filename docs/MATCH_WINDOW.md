@@ -9,7 +9,8 @@ It builds on three pieces of other people's work, which it needs:
 - **Refereed matches with independent robots** (`sim/match`, `module::MatchReferee`, `tools/match.py`): every robot
   has its own controller, sensors, camera and DDS domain, and an automatic referee runs the game.
 - **The built-in GameController** (`module::Referee`): the official GameController's rules, operated by hand.
-- **Ground truth topics** (`rt/nusim/gt/robot`, `rt/nusim/gt/ball`): where a robot and the ball really are.
+- **Ground truth topics** (`rt/nusim/gt/robot`, `rt/nusim/gt/ball`, `rt/nusim/gt/robots`): where a robot, the ball
+  and every robot really are.
 
 ## Setting up
 
@@ -40,6 +41,7 @@ Linux only. Do this once.
 ./b match --mode testing                     # start in the Testing Room
 ./b match --mode freeplay                    # start in Free Play
 ./b match --vision                           # Game mode with vision + localisation instead of ground truth
+./b match --vision ball                      # ground truth for everything but the ball
 ```
 
 Wait for the robots before pressing **Start Match**: the terminal prints `MatchReferee: online: team 125 player 1`
@@ -103,18 +105,31 @@ been done, `./b match` says what is missing and prints the commands to run.
 
 ## Perception: vision or ground truth
 
-- **Vision**: the robots find themselves and the ball with their own camera.
-- **Ground truth**: the launcher switches NUbots' `input::NUSimGroundTruth` on for every robot. It takes the robot's
-  pose and the ball from NUSim's ground truth topics and stands in for vision and localisation, so behaviour can be
-  tested on its own. The role has to include that module.
+Three parts of NUbots' perception can each come from the robot's camera (**Vision**) or from NUSim (**Truth**):
+
+| Channel      | Truth replaces                         |
+| ------------ | -------------------------------------- |
+| Own position | field localisation                     |
+| Ball         | ball localisation                      |
+| Other robots | robot localisation (Yolo's robot detections) |
+
+NUbots' `input::NUSimGroundTruth` provides the ones on Truth from NUSim's ground truth topics, so behaviour can be
+tested with less of perception in the loop. Yolo stops altogether once all three are on Truth. The role has to include
+that module.
+
+A game starts with all three on Truth, and the Testing Room on Vision (`--ground-truth` and `--vision [channels]`
+change that). The **Perception** rows under the Setup panel's summary change them for every NUbots robot during the
+game, without a restart: the launcher rewrites each robot's `perception.yaml`, which NUbots checks every second.
+NUbots builds from before the channels have one switch, for the position and the ball together; they follow Truth
+only while both of those are on it, and their perception can't be changed during the game.
 
 Vision runs through TensorRT in NUbots' image. That TensorRT is too old for RTX 50-series cards, so on those the
 launcher runs the vision model on the CPU instead (`--vision-device gpu` overrides this).
 
 ## Load
 
-Every robot runs a full NUbots stack, including the Yolo vision model on every camera frame, which matters even with
-ground truth (`nusim/robocup` runs Yolo either way).
+Every robot runs a full NUbots stack, including the Yolo vision model on every camera frame unless all three perception
+channels are on Truth. `--vision-device auto` (the default) runs Yolo on the GPU when there is a usable one.
 
 - **GPU**: on a robot's first run, TensorRT builds an engine for Yolo, and every robot builds its own at once. On a
   12 GB RTX 3060 four of them took all of its memory and froze the desktop. NUbots caches the engine in `trt_cache/`
