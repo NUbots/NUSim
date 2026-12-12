@@ -123,6 +123,11 @@ the game, straight away and without a restart: the launcher rewrites each robot'
 NUbots builds from before the channels have one switch, for the position and the ball together; they follow Truth
 only while both of those are on it, and their perception can't be changed during the game.
 
+A robot with no camera frames has nothing for vision to work on, so Vision and Truth then make no difference to its load.
+If NUbots robots still have no frames 20 s after they start, the launcher says so in its terminal; the cause is in the
+sim's `MatchCameras` messages (usually no OpenGL context, for instance while the GPU's memory is full). The sim keeps
+trying, and the launcher says when frames reach the robots.
+
 Vision runs through TensorRT in NUbots' image. That TensorRT is too old for RTX 50-series cards, so on those the
 launcher runs the vision model on the CPU instead (`--vision-device gpu` overrides this).
 

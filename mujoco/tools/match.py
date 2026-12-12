@@ -52,6 +52,9 @@ DOCKER = config_section("match.yaml", "docker")
 TEAMS = config_section("match.yaml", "teams")
 CONTAINER_BUILD = TEAMS["NUbots"]["build"]
 SIM_STARTUP_SECONDS = DOCKER["sim_startup_seconds"]
+# A NUbots robot that still has no camera frames this long after its start is reported, then checked this often
+CAMERA_GRACE_SECONDS = 20
+CAMERA_CHECK_SECONDS = 5
 SIM_CONTAINER = DOCKER["sim_container"]
 # The match's own docker network. The sim and every robot get an address on it, and broadcasts (the GameController's
 # control messages, team messages) stay on it instead of going out on this machine's network.
@@ -672,9 +675,11 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
             print("Free Play: no robot code started. Run a role yourself, e.g. ./b run nusim/behaviour", flush=True)
 
         # Their terminals are hidden, so say when one stops. Roles that need a keyboard can't run here.
+        cameras = CameraWatch(nubots_robots)
         while sim.poll() is None:
             if perception_request.exists():
                 change_perception(setup, session, perception_request, nubots_robots)
+            cameras.check()
             for robot_id, process in list(processes.items()):
                 if process.poll() is not None:
                     print(f"WARNING: robot {robot_id} stopped, see {session}/robot{robot_id}/log", flush=True)
@@ -709,6 +714,54 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
             print(f"WARNING: {setup[key]} can't be started here, using {available[0]}", flush=True)
             setup[key] = available[0]
     return setup
+
+
+class CameraWatch:
+    """Says when NUbots robots get no camera frames. Their vision is then idle whatever the perception channels are,
+    and the cause is in the sim's output (MatchCameras), not in theirs."""
+
+    def __init__(self, directories):
+        self.directories = directories
+        self.started = time.monotonic()
+        self.checked = self.started
+        self.missing = set()  # robots already reported without a camera
+
+    def check(self):
+        now = time.monotonic()
+        if now - self.started < CAMERA_GRACE_SECONDS or now - self.checked < CAMERA_CHECK_SECONDS:
+            return
+        self.checked = now
+        missing, back = [], []
+        for directory in self.directories:
+            state = camera_state(directory / "log")
+            if state == "missing" and directory not in self.missing:
+                self.missing.add(directory)
+                missing.append(directory.name)
+            elif state == "mapped" and directory in self.missing:
+                self.missing.discard(directory)
+                back.append(directory.name)
+        if missing:
+            print(
+                f"WARNING: no camera frames for {', '.join(missing)} after {CAMERA_GRACE_SECONDS} s, so their vision is "
+                "idle. Look for MatchCameras in the sim's output above.",
+                flush=True,
+            )
+        if back:
+            print(f"Camera frames are reaching {', '.join(back)} now", flush=True)
+
+
+def camera_state(log):
+    """What a NUbots robot's log says of its camera: "mapped", "missing" (still trying to open it) or None (no camera,
+    or not started)."""
+    try:
+        text = log.read_text(errors="replace")
+    except OSError:
+        return None
+    mapped = text.rfind("NUSimCamera: successfully mapped segment")
+    missing = text.rfind("NUSimCamera: segment")  # "NUSimCamera: segment '...' unavailable"
+    if mapped < 0 and missing < 0:
+        return None
+    return "mapped" if mapped > missing else "missing"
 
 
 def change_perception(setup, session, request, nubots_robots):
