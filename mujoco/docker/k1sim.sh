@@ -52,7 +52,9 @@ run_flags() {
     # a bare --gpus resolves vendor-by-vendor through CDI and hard-fails on
     # hybrid-graphics machines with "AMD CDI spec not found" even though the
     # NVIDIA spec exists. Fall back to the classic nvidia runtime if configured.
-    if ls /etc/cdi/nvidia*.yaml /var/run/cdi/nvidia*.yaml > /dev/null 2>&1; then
+    # The spec is in one of the two folders, rarely both (nvidia-ctk writes /var/run/cdi by default), and ls fails
+    # when any of its arguments is missing, so look in each.
+    if compgen -G '/etc/cdi/nvidia*.yaml' > /dev/null || compgen -G '/var/run/cdi/nvidia*.yaml' > /dev/null; then
         echo -n " --device nvidia.com/gpu=all -e NVIDIA_DRIVER_CAPABILITIES=all"
     elif docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; then
         echo -n " --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all"

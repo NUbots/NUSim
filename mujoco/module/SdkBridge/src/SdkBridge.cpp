@@ -142,6 +142,7 @@ namespace k1sim::module {
                         }
                         connection.publisher->publish(state);
                         connection.ground_truth->publish(state);
+                        connection.ground_truth->publish_robots(update);
                         connection.truth_writer->write(&world);
                         break;
                     }

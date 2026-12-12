@@ -7,7 +7,7 @@
 #include "shared/message/SimMessages.hpp"
 
 // Publishes NUSim ground truth for validating the NUbots estimators against the simulator
-// (rt/nusim/gt/ball and rt/nusim/gt/robot, see shared/k1/NUSimApi.hpp and PROTOCOL.md §6).
+// (rt/nusim/gt/ball, rt/nusim/gt/robot and rt/nusim/gt/robots, see shared/k1/NUSimApi.hpp and PROTOCOL.md §6).
 // Not part of the Booster SDK surface: a real robot has no such topics.
 
 namespace k1sim::module::sdkbridge {
@@ -20,9 +20,13 @@ namespace k1sim::module::sdkbridge {
         // written while the scene has a ball.
         void publish(const k1sim::message::SimStateUpdate& update);
 
+        // Every robot's Trunk on rt/nusim/gt/robots, one sample each.
+        void publish_robots(const k1sim::message::RobotStatesUpdate& update);
+
     private:
-        eprosima::fastdds::dds::DataWriter* ball_writer_  = nullptr;
-        eprosima::fastdds::dds::DataWriter* robot_writer_ = nullptr;
+        eprosima::fastdds::dds::DataWriter* ball_writer_   = nullptr;
+        eprosima::fastdds::dds::DataWriter* robot_writer_  = nullptr;
+        eprosima::fastdds::dds::DataWriter* robots_writer_ = nullptr;
     };
 
 }  // namespace k1sim::module::sdkbridge
