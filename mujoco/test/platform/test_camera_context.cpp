@@ -75,10 +75,23 @@ int main() {
                 const std::string segment = "_k1sim_test_" + std::to_string(getpid());
                 {
                     SharedImageWriter writer(segment, 320, 240);
-                    writer.publish(pixels.data(), pixels.size(), 1.0f, 1.0f, 0.0f, 0.0f);
+                    const auto capture_time = std::chrono::system_clock::time_point(std::chrono::seconds(42));
+                    writer.publish(pixels.data(), pixels.size(), 1.0f, 1.0f, 0.0f, 0.0f, capture_time);
                     bip::shared_memory_object shm(bip::open_only, segment.c_str(), bip::read_only);
                     bip::mapped_region region(shm, bip::read_only);
                     const auto* header = static_cast<const SharedImageHeader*>(region.get_address());
+                    if (region.get_size() != sizeof(*header) + pixels.size() + sizeof(int64_t)) {
+                        std::fprintf(stderr, "Unexpected shared camera segment size\n");
+                        return;
+                    }
+                    int64_t capture_ns;
+                    std::memcpy(&capture_ns,
+                                reinterpret_cast<const uint8_t*>(header + 1) + pixels.size(),
+                                sizeof(capture_ns));
+                    if (capture_ns != 42'000'000'000LL) {
+                        std::fprintf(stderr, "Shared camera timestamp does not match capture time\n");
+                        return;
+                    }
                     if (header->magic != SharedImageHeader::MAGIC || header->version != SharedImageHeader::VERSION
                         || header->seqlock.load() != 2 || header->width != 320 || header->height != 240
                         || header->data_size != pixels.size()
