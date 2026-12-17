@@ -223,9 +223,12 @@ namespace k1sim::module {
             mjtNum head_q[4]{1, 0, 0, 0};  // wxyz
             mjtNum base_xy[2]{};
             mjtNum base_q[4]{1, 0, 0, 0};  // wxyz, free-joint qpos[3:7]
+            // All images rendered from this snapshot share its timestamp.
+            std::chrono::system_clock::time_point capture_time;
             {
                 std::lock_guard<std::mutex> lock(*sim_mutex);
                 jerseys.refresh(model, &con, handles_.livery_generation);
+                capture_time = std::chrono::system_clock::now();
                 mjv_updateScene(model, data, &opt, nullptr, &cam, mjCAT_ALL, &scn);
                 if (pose_writer != nullptr) {
                     for (int i = 0; i < 3; ++i) {
@@ -265,7 +268,8 @@ namespace k1sim::module {
                             static_cast<float>(focal_length_norm),
                             static_cast<float>(fov_rad),
                             0.0f,
-                            0.0f);
+                            0.0f,
+                            capture_time);
 
             next_frame += std::chrono::duration_cast<std::chrono::steady_clock::duration>(frame_period);
             const auto now = std::chrono::steady_clock::now();

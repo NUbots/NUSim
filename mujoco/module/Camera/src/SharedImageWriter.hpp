@@ -4,6 +4,7 @@
 #include <atomic>
 #include <boost/interprocess/mapped_region.hpp>
 #include <boost/interprocess/shared_memory_object.hpp>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -12,8 +13,8 @@ namespace k1sim::module::camera {
 
     namespace bip = boost::interprocess;
 
-    // Byte-for-byte identical to the reader-side copy in NUbots_K1's
-    // module/input/K1Camera/src/K1Camera.cpp. That struct lives in a different
+    // Byte-for-byte identical to the reader-side copy in NUbots'
+    // module/input/NUSimCamera/src/NUSimCamera.cpp. That struct lives in a different
     // repo/build -- there is no shared header to #include, so this copy *is* the
     // contract. If you change one, change the other; field order/types must match
     // exactly (header first, so `this + 1` is the first pixel byte).
@@ -75,6 +76,8 @@ namespace k1sim::module::camera {
         SharedImageWriter(const SharedImageWriter&)            = delete;
         SharedImageWriter& operator=(const SharedImageWriter&) = delete;
 
+        // A native int64_t Unix timestamp in nanoseconds follows the pixel bytes.
+        // This keeps the v2 header and pixel offsets unchanged for older readers.
         // `rgb` must be exactly width*height*3 bytes (rgb8), top-down row order (row 0
         // = top of image) -- matches ros_encoding_to_fourcc("rgb8") on the reader
         // side. Bumps `seqlock` odd (write in progress), copies the pixels + intrinsics
@@ -86,7 +89,8 @@ namespace k1sim::module::camera {
                      float focal_length,
                      float fov,
                      float centre_x,
-                     float centre_y);
+                     float centre_y,
+                     std::chrono::system_clock::time_point capture_time);
 
     private:
         std::string segment_name_;

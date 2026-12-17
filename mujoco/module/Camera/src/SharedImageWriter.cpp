@@ -19,9 +19,9 @@ namespace k1sim::module::camera {
             throw std::runtime_error("SharedImageWriter: width/height must be positive");
         }
 
-        const auto data_size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height)
-                               * static_cast<std::size_t>(bytes_per_pixel);
-        const auto total_size = sizeof(SharedImageHeader) + data_size;
+        const auto data_size  = static_cast<std::size_t>(width) * static_cast<std::size_t>(height)
+                                * static_cast<std::size_t>(bytes_per_pixel);
+        const auto total_size = sizeof(SharedImageHeader) + data_size + sizeof(int64_t);
 
         // Discard any stale segment (e.g. left behind by a crashed previous run) so we
         // never in-place-construct a mutex/condition over memory a stuck waiter might
@@ -58,7 +58,8 @@ namespace k1sim::module::camera {
                                     float focal_length,
                                     float fov,
                                     float centre_x,
-                                    float centre_y) {
+                                    float centre_y,
+                                    std::chrono::system_clock::time_point capture_time) {
         if (header_ == nullptr || rgb_size != header_->data_size) {
             return;
         }
@@ -71,7 +72,10 @@ namespace k1sim::module::camera {
         header_->seqlock.store(s + 1, std::memory_order_release);  // odd: write in progress
         std::atomic_thread_fence(std::memory_order_release);
 
+        const int64_t capture_ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(capture_time.time_since_epoch()).count();
         std::memcpy(pixels_, rgb, rgb_size);
+        std::memcpy(pixels_ + rgb_size, &capture_ns, sizeof(capture_ns));
         header_->focal_length = focal_length;
         header_->fov          = fov;
         header_->centre_x     = centre_x;

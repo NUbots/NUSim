@@ -140,9 +140,12 @@ namespace k1sim::module {
         int rate_frames         = 0;
 
         while (running_.load(std::memory_order_acquire)) {
+            // All images rendered from this snapshot share its timestamp.
+            std::chrono::system_clock::time_point capture_time;
             {
                 std::lock_guard<std::mutex> lock(*handles_.mutex);
                 jerseys.refresh(model, &con, handles_.livery_generation);
+                capture_time = std::chrono::system_clock::now();
                 mjv_updateScene(model, data, &opt, nullptr, &cam, mjCAT_ALL, &scn);
                 for (auto& camera : cameras) {
                     cam.fixedcamid = camera.id;
@@ -162,8 +165,13 @@ namespace k1sim::module {
                                 raw.data() + (cfg.height - 1 - row) * row_bytes,
                                 row_bytes);
                 }
-                camera.writer
-                    ->publish(flipped.data(), flipped.size(), camera.focal_length_norm, camera.fov, 0.0F, 0.0F);
+                camera.writer->publish(flipped.data(),
+                                       flipped.size(),
+                                       camera.focal_length_norm,
+                                       camera.fov,
+                                       0.0F,
+                                       0.0F,
+                                       capture_time);
 
                 for (int row = 0; row < cfg.height; ++row) {
                     const float* in = depth.data() + static_cast<std::size_t>(cfg.height - 1 - row) * cfg.width;
@@ -178,7 +186,8 @@ namespace k1sim::module {
                                              camera.focal_length_norm,
                                              camera.fov,
                                              0.0F,
-                                             0.0F);
+                                             0.0F,
+                                             capture_time);
             }
 
             next_frame += std::chrono::duration_cast<std::chrono::steady_clock::duration>(frame_period);
