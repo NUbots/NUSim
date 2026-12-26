@@ -81,10 +81,9 @@ cameras:
 
 
 # NUbots' FieldDescription.yaml preset keys, and where match.yaml's field has each value.
-# Read by NUbots' input::NUSimGroundTruth, which takes NUSim's rt/nusim/gt topics in place of vision + localisation.
+# Read by NUbots' input::NUSimGroundTruth, which publishes NUSim's rt/nusim/gt topics as NUbots' ground truth messages.
 # Used only when the NUbots build has no NUSimGroundTruth.yaml of its own to start from (see ground_truth_config).
 GROUND_TRUTH = """log_level: INFO
-ground_truth: false
 robot_topic: rt/nusim/gt/robot
 ball_topic: rt/nusim/gt/ball
 world_to_field_yaw: 0.0
@@ -157,7 +156,7 @@ def register(command):
     command.add_argument(
         "--ground-truth",
         action="store_true",
-        help="robots take their pose and the ball from the sim instead of vision + localisation "
+        help="robots' localisation uses the sim's robot pose and ball in place of its own estimates "
         "(the default in game mode)",
     )
     command.add_argument("--vision", action="store_true", help="game mode: use vision + localisation after all")
@@ -274,7 +273,27 @@ def ground_truth_config(nubots_target):
     robots quietly fall back to vision and localisation.
     """
     stock = nubots_config(nubots_target, "NUSimGroundTruth.yaml", default="")
-    return stock if "ground_truth:" in stock else GROUND_TRUTH
+    return stock if "world_to_field_yaw:" in stock else GROUND_TRUTH
+
+
+# NUbots' localisation modules that can use ground truth in place of their own estimate. Each always compares its
+# estimate against ground truth, and uses it in place of the estimate when its use_ground_truth is on.
+GROUND_TRUTH_USERS = ("FieldLocalisationSRIF.yaml", "BallLocalisation.yaml")
+
+
+def use_ground_truth_configs(nubots_target, session):
+    """The NUbots build's own configs for GROUND_TRUTH_USERS, with use_ground_truth on, written into the session.
+
+    A build that lacks a module's config, or the use_ground_truth key, has nothing to switch, so it is skipped.
+    """
+    for name in GROUND_TRUTH_USERS:
+        stock = nubots_config(nubots_target, name, default="")
+        path = session / "use_ground_truth" / name
+        if "use_ground_truth:" in stock:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(set_key(stock, "use_ground_truth", "true"))
+        else:
+            path.unlink(missing_ok=True)
 
 
 def robot_communication(nubots_target):
@@ -473,16 +492,20 @@ def nubots_command(robot, role, directory, session, nubots_target, ground_truth,
     (directory / "NUSimCamera.yaml").write_text(CAMERA.format(segment=camera_segment(robot)))
     # NUbots' field frame has its own goal on +x. The first team defends the sim's -x goal.
     yaw = math.pi if first_team else 0.0
+    # Ground truth is always published in the robot's own field frame, so its localisation can be compared against it.
+    # With ground truth on, the localisation modules also use it in place of their estimates.
     truth = (session / "NUSimGroundTruth.yaml").read_text()
     for key, value in (
-        ("ground_truth", "true"),
         ("world_to_field_yaw", yaw),
         ("log_level", os.environ.get("K1SIM_GROUND_TRUTH_LOG", "INFO")),
     ):
         truth = set_key(truth, key, value)
     (directory / "NUSimGroundTruth.yaml").write_text(truth)
-    truth_config = f"{CONTAINER_BUILD}/config/NUSimGroundTruth.yaml"
-    truth_mount = ["--volume", f"{directory}/NUSimGroundTruth.yaml:{truth_config}:ro"] if ground_truth else []
+    truth_mounts = [("NUSimGroundTruth.yaml", directory / "NUSimGroundTruth.yaml")]
+    if ground_truth:
+        truth_mounts += [(path.name, path) for path in sorted((session / "use_ground_truth").glob("*.yaml"))]
+    truth_mount = [flag for name, path in truth_mounts
+                   for flag in ("--volume", f"{path}:{CONTAINER_BUILD}/config/{name}:ro")]  # fmt: skip
 
     user = getpass.getuser()
     return [
@@ -708,6 +731,7 @@ def run(
     session.mkdir(parents=True, exist_ok=True)
     (session / "FieldDescription.yaml").write_text(field_description(nubots_target))
     (session / "NUSimGroundTruth.yaml").write_text(ground_truth_config(nubots_target))
+    use_ground_truth_configs(nubots_target, session)
     (session / "RobotCommunication.yaml").write_text(robot_communication(nubots_target))
     (session / "Yolo.yaml").unlink(missing_ok=True)
     yolo_config(vision_device, nubots_target, session)

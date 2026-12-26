@@ -38,7 +38,7 @@ namespace k1sim::module::viewer {
         int away_codebase = 0;
         int home_role     = 0;  // indices into roles (Testing Room only; a game always runs the match role)
         int away_role     = 0;
-        bool ground_truth = false;  // robots take pose + ball from the sim instead of vision + localisation
+        bool ground_truth = false;  // localisation uses the sim's robot pose + ball in place of its estimates
         int field         = 0;      // index into fields (Free Play only; matches use the middle field)
         int robots        = 1;      // Free Play: robots on the field
 

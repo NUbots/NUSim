@@ -18,7 +18,7 @@ Linux only. Build NUbots first (`./b target generic`, `./b build`), then, in NUS
 ./b match --game 1 --away-role <role>                # a different NUbots role for each team
 ./b match --game 2 --headless                        # no window
 ./b match --mode testing                             # you call the set plays from the window
-./b match --ground-truth                             # robots skip vision + localisation
+./b match --ground-truth                             # localisation uses the sim's pose and ball
 ```
 
 The window's Setup panel (press Change) picks the mode, the robots a side, each team's codebase and perception; Apply
@@ -32,9 +32,11 @@ and Restart closes the sim and `./b match` starts it again with the new setup.
 - `--mode freeplay`: `sim/soccer` alone, one robot on a field you choose, for a role you start from a terminal. It can
   obey a GameController running elsewhere.
 
-`--ground-truth` gives each robot a `NUSimGroundTruth.yaml` that switches NUbots' `input::NUSimGroundTruth` on: it takes
-the robot's pose and the ball from `rt/nusim/gt/robot` and `rt/nusim/gt/ball` in place of vision and localisation, and
-the role must include that module. Codebases other than NUbots are listed in `tools/match.py`'s `CODEBASES`; each needs
+Each robot gets a `NUSimGroundTruth.yaml` with its own `world_to_field_yaw`, so NUbots' `input::NUSimGroundTruth`
+publishes the robot's pose and the ball from `rt/nusim/gt/robot` and `rt/nusim/gt/ball` in that robot's field frame. The
+localisation modules always compare their estimates against it. `--ground-truth` also turns on `use_ground_truth` in
+`FieldLocalisationSRIF.yaml` and `BallLocalisation.yaml`, so they use it in place of their estimates. The role must
+include `input::NUSimGroundTruth`. Codebases other than NUbots are listed in `tools/match.py`'s `CODEBASES`; each needs
 a way to start one player per robot before it can be chosen.
 
 `./b match` starts `sim/match` and a hidden NUbots container per robot, and stops them all when the sim exits. Robot
