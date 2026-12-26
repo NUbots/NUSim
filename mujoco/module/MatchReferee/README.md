@@ -49,7 +49,9 @@ skipped and everything else builds as normal. Settings are in `config/match.yaml
 - A FastDDS profile whose `portBase` is that of the robot's domain. NUbots always joins domain 0 and the SDK ignores a
   `domainId` in the profile, but ports are all that separates domains on the wire.
 - A `NUSimCamera.yaml` naming the robot's segment from `module::MatchCameras`.
-- A `FieldDescription.yaml` for the sim's field, as NUbots defaults to its 6.8 x 5 m lab field.
+- The hostname `nusim<player_id>`, as NUbots' `./b run` gives it, so NUbots loads its `config/nusim/` platform config.
+- A `FieldDescription.yaml` for the sim's field, as NUbots defaults to its 6.8 x 5 m lab field. It is mounted as
+  `config/nusim/FieldDescription.yaml`, so it overrides NUbots' own platform copy.
 
 Three things on the sim side support this:
 

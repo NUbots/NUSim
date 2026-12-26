@@ -15,9 +15,11 @@ and reads one camera, so each container gets files that point it at its own robo
     in the profile, but ports are all that separates domains on the wire.
   * a NUSimCamera.yaml naming the robot's segment (see MatchCameras::segment).
 
-Every container also gets a FieldDescription.yaml for the sim's field: NUbots defaults to its 6.8 x 5 m
-lab field, and matching lines against the wrong field leaves robots lost. And a RobotCommunication.yaml
-that sends team messages to the match network's broadcast address.
+Every container is named nusim<player_id>, as NUbots' ./b run names it, so NUbots loads its nusim platform config
+(config/nusim/). It also gets a FieldDescription.yaml for the sim's field, mounted as that platform's so it overrides
+NUbots' own config/nusim/FieldDescription.yaml: NUbots defaults to its 6.8 x 5 m lab field, and matching lines against
+the wrong field leaves robots lost. And a RobotCommunication.yaml that sends team messages to the match network's
+broadcast address.
 
 The sim and the robots live on their own docker network (NETWORK, SUBNET), one address each, so the GameController's
 broadcasts and the team messages never leave it. Robots share the sim's IPC namespace for its camera segments. The
@@ -486,6 +488,8 @@ def nubots_command(robot, role, directory, session, nubots_target, ground_truth,
     return [
         "docker", "run", "--rm",
         "--name", container(robot),
+        # NUbots picks its platform config (config/nusim/) from the hostname's letters
+        "--hostname", f"nusim{robot['player_id']}",
         *robot_container_flags(robot),
         "--user", f"{os.getuid()}:{os.getgid()}",
         "--workdir", CONTAINER_BUILD,
@@ -493,7 +497,7 @@ def nubots_command(robot, role, directory, session, nubots_target, ground_truth,
         "--volume", f"nubots_{nubots_target}_{user}_build:{CONTAINER_BUILD}",
         "--volume", f"{directory}:/robot:ro",
         "--volume", f"{directory}/NUSimCamera.yaml:{CONTAINER_BUILD}/config/NUSimCamera.yaml:ro",
-        "--volume", f"{session}/FieldDescription.yaml:{CONTAINER_BUILD}/config/FieldDescription.yaml:ro",
+        "--volume", f"{session}/FieldDescription.yaml:{CONTAINER_BUILD}/config/nusim/FieldDescription.yaml:ro",
         "--volume", f"{session}/RobotCommunication.yaml:{CONTAINER_BUILD}/config/RobotCommunication.yaml:ro",
         *truth_mount,
         *(["--volume", f"{session}/Yolo.yaml:{CONTAINER_BUILD}/config/Yolo.yaml:ro"]
