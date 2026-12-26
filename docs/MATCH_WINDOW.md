@@ -129,13 +129,13 @@ ground truth (`nusim/robocup` runs Yolo either way).
 
 NUbots' robots tell their teammates where they are and whether they are going for the ball
 (`network::RobotCommunication`): UDP on port `10000 + team number`, so 10125 and 10126 here, and each team hears
-only its own. Its config broadcasts to the robot network's address, which this machine doesn't have, so the launcher
-gives every robot a `RobotCommunication.yaml` that sends to `255.255.255.255`, which reaches every robot on the
-machine. It can't be `127.0.0.1`, which reaches only one of the robots sharing a port, or `127.255.255.255`, which
-NUClear's broadcast receiver drops because `lo` has no broadcast flag.
+only its own. Its config broadcasts to the robot network's address, which a match doesn't have, so NUbots' nusim
+config sends to the match network's broadcast address from `NUSIM_BROADCAST`, which reaches every robot in the
+match.
 
-To see the messages, run with `K1SIM_ROBOT_COMMS_LOG=DEBUG`; each robot's log then shows
-`Message received from teammate ID 2 position: ...`.
+To see the messages, give every robot a `RobotCommunication.yaml` with `log_level: DEBUG` through `K1SIM_ROBOT_MOUNTS`
+(see [Debugging a robot](#debugging-a-robot)); each robot's log then shows `Message received from teammate ID 2
+position: ...`.
 
 ## Codebases
 
@@ -150,9 +150,10 @@ Another team's code is a fork of it with a `nusim/` directory of its own, built 
     ./b team install htwk --source ~/NUSim-HTWK   # a local checkout
     ./b match --game 1 --away-codebase HTWK
 
-`./b match` starts every other team's robot the same way: its image on the match network, sharing the sim's IPC
-namespace, as the calling user, with `/robot/fastdds.xml` (`FASTRTPS_DEFAULT_PROFILES_FILE`, the port profile for the
-robot's DDS domain) and this environment:
+`./b match` starts every robot the same way, whichever team's code it runs: on the match network, sharing the sim's
+IPC namespace, as the calling user, with `/robot/fastdds.xml` (`FASTRTPS_DEFAULT_PROFILES_FILE`, the port profile for
+the robot's DDS domain) and this environment. It holds facts about the match only; each codebase turns them into its
+own settings, so the launcher never needs to know a codebase's modules or config files:
 
 | variable | |
 |---|---|
@@ -160,10 +161,16 @@ robot's DDS domain) and this environment:
 | `NUSIM_ROBOT_ID` | the sim's robot id (its ground truth's, and its camera's) |
 | `NUSIM_CAMERA` | its camera segment (`MatchCameras::segment`); `<segment>_depth` is its depth, 16-bit mm |
 | `NUSIM_START_POSE` | `x y yaw`: where the sim spawns it, in its team's own field frame (metres, radians) |
+| `NUSIM_FIELD` | the field it plays on, one of `simulation.yaml`'s `fields` (a match is always `middle`) |
+| `NUSIM_ATTACKS_POSITIVE_X` | `true` if its team attacks the +x goal of the sim's world frame, else `false` |
+| `NUSIM_BROADCAST` | the match network's broadcast address, for team messages |
+| `NUSIM_GROUND_TRUTH` | `true` to use the sim's ground truth (`rt/nusim/gt/*`) in place of its own perception |
+| `NUSIM_VISION_DEVICE` | `cpu` or `gpu`: where to run vision (`--vision-device`) |
 | `NUSIM_GDB` | set when `K1SIM_TEAM_GDB` is: run under gdb, if the image has it |
 
-The fork's `nusim/run.sh`, its image's entrypoint, starts the player from that, writing whatever settings its code
-reads: B-Human's writes its `settings.cfg`, camera config and setup poses. `K1SIM_<INSTALL>_IMAGE` runs another
+NUbots reads the environment in its own `config/nusim/` files, loaded because its containers are named
+`nusim<player_id>`. Another team's fork has a `nusim/run.sh`, its image's entrypoint, that starts the player from it,
+writing whatever settings its code reads: B-Human's writes its `settings.cfg`, camera config and setup poses. `K1SIM_<INSTALL>_IMAGE` runs another
 image, e.g. `K1SIM_BHUMAN_IMAGE=nusim-bhuman-asan` (`./b team install bhuman --asan`).
 
 With B-Human in a match its robots get `LowState` at 500 Hz, as its motion runs at that rate (`low_state_hz`), and
@@ -185,8 +192,8 @@ All of these are in NUbots `main`.
 - `roles/nusim/robocup.role`: `robocup.role` with the camera, walk, kick and get-up modules swapped for the
   simulator's. Everything that decides what to do is unchanged, including `input::GameController` and
   `network::RobotCommunication`.
-- Two settings in `Soccer.yaml`, both off for the real robot and on for `nusim/robocup`
-  (`module/purpose/Soccer/data/config/bin/nusim/robocup/Soccer.yaml`):
+- Two settings in `Soccer.yaml`, both off for the real robot and on for the nusim platform
+  (`module/purpose/Soccer/data/config/nusim/Soccer.yaml`):
   - `firmware_soccer_mode: false`: the simulator has no firmware soccer mode, and a robot put in it stands still.
   - `fall_recovery_from_startup: true`: nobody presses the simulated robot's button, which is what otherwise starts
     fall recovery.
@@ -199,5 +206,3 @@ All of these are in NUbots `main`.
 K1SIM_ROBOT_MOUNTS="/path/to/FieldPlayer.yaml:config/FieldPlayer.yaml" ./b match --game 2
 ```
 
-`K1SIM_GROUND_TRUTH_LOG=DEBUG` makes the ground truth module print where each robot believes it and the ball are.
-`K1SIM_ROBOT_COMMS_LOG=DEBUG` does the same for team messages, sent and received.

@@ -32,11 +32,8 @@ and Restart closes the sim and `./b match` starts it again with the new setup.
 - `--mode freeplay`: `sim/soccer` alone, one robot on a field you choose, for a role you start from a terminal. It can
   obey a GameController running elsewhere.
 
-Each robot gets a `NUSimGroundTruth.yaml` with its own `world_to_field_yaw`, so NUbots' `input::NUSimGroundTruth`
-publishes the robot's pose and the ball from `rt/nusim/gt/robot` and `rt/nusim/gt/ball` in that robot's field frame. The
-localisation modules always compare their estimates against it. `--ground-truth` also turns on `use_ground_truth` in
-`FieldLocalisationSRIF.yaml` and `BallLocalisation.yaml`, so they use it in place of their estimates. The role must
-include `input::NUSimGroundTruth`. Codebases other than NUbots are listed in `tools/match.py`'s `CODEBASES`; each needs
+The sim always publishes each robot's pose and the ball on `rt/nusim/gt/robot` and `rt/nusim/gt/ball`. `--ground-truth`
+sets `NUSIM_GROUND_TRUTH=true` for every robot, asking its code to use them in place of its own perception. Codebases other than NUbots are listed in `tools/match.py`'s `CODEBASES`; each needs
 a way to start one player per robot before it can be chosen.
 
 `./b match` starts `sim/match` and a hidden NUbots container per robot, and stops them all when the sim exits. Robot
@@ -46,14 +43,13 @@ skipped and everything else builds as normal. Settings are in `config/match.yaml
 
 ## Stock NUbots
 
-`./b match` needs no NUbots changes. Each container gets files that point stock binaries at their own robot:
+`./b match` needs no NUbots changes. Each container gets:
 
 - A FastDDS profile whose `portBase` is that of the robot's domain. NUbots always joins domain 0 and the SDK ignores a
   `domainId` in the profile, but ports are all that separates domains on the wire.
-- A `NUSimCamera.yaml` naming the robot's segment from `module::MatchCameras`.
+- The environment every team's robot gets ([docs/MATCH_WINDOW.md](../../../docs/MATCH_WINDOW.md#codebases)).
 - The hostname `nusim<player_id>`, as NUbots' `./b run` gives it, so NUbots loads its `config/nusim/` platform config.
-- A `FieldDescription.yaml` for the sim's field, as NUbots defaults to its 6.8 x 5 m lab field. It is mounted as
-  `config/nusim/FieldDescription.yaml`, so it overrides NUbots' own platform copy.
+  That config reads the environment, so the launcher never needs to know NUbots' modules or config files.
 
 Three things on the sim side support this:
 
