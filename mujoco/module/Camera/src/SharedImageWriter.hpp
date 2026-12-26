@@ -21,7 +21,7 @@ namespace k1sim::module::camera {
     //
     // Lock-free seqlock (VERSION 2): the old layout used a boost interprocess_mutex
     // + condition that both writer and reader locked. That mutex is not robust, so a
-    // consumer (K1Camera) killed while holding it left the lock stuck in the segment,
+    // reader killed while holding it left the lock stuck in the segment,
     // blocking the next reader AND this writer -- the "one frame then stall on
     // behaviour restart" bug. `seqlock` replaces them: the writer bumps it odd before
     // writing a frame and even after (frame number = seqlock/2); a reader snapshots it
@@ -50,14 +50,15 @@ namespace k1sim::module::camera {
         float k2{0.0f};
     };
 
-    // Owns the POSIX shared-memory segment NUbots' input::K1Camera reads. On
+    // Owns the POSIX shared-memory segment NUbots' input::NUSimCamera reads. On
     // construction, (re)creates the segment sized for width x height rgb8 -- any
     // stale segment from a previous run is removed first, so the seqlock always
     // starts at 0 and the size always matches the current config. The segment (and
     // the in-place-constructed header) exists as soon as this constructor returns,
-    // independent of whether the MuJoCo model has loaded yet -- K1Camera retries
-    // opening it every 500 ms until it appears, so creation order with NUbots
-    // doesn't matter.
+    // independent of whether the MuJoCo model has loaded yet -- NUSimCamera retries
+    // opening it every reconnect_delay until it appears, so creation order with
+    // NUbots doesn't matter. A restart removes the old segment, so NUSimCamera
+    // reconnects when frames stop for its stall_timeout.
     //
     // Not thread-safe against concurrent publish() calls; Camera only ever calls
     // it from its one dedicated render thread.

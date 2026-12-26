@@ -12,12 +12,10 @@ namespace k1sim::module::camera {
 
     namespace bip = boost::interprocess;
 
-    // Byte-for-byte match of NUbots' input::K1Sensors SharedPoseHeader ("NBPO",
-    // see module/input/K1Sensors/src/K1Sensors.cpp) — the head-pose segment
-    // NUbridge publishes on the real robot. K1Sensors folds this pose into
-    // Sensors.Htw, which is the only place torso tilt enters the NUbots side
-    // (odometry is yaw-only), so without this segment fall detection — and
-    // therefore the whole GetUp chain — never fires.
+    // The "NBPO" head-pose segment layout an older NUbots K1Sensors read. Current
+    // NUbots takes the head pose over DDS (rt/head_pose, from module::SdkBridge)
+    // and never opens this segment; it is written only while camera.yaml's
+    // pose_segment is set.
     struct SharedPoseHeader {
         static constexpr uint32_t MAGIC   = 0x4E42504F;  // "NBPO"
         static constexpr uint32_t VERSION = 1;
@@ -30,7 +28,7 @@ namespace k1sim::module::camera {
         double orientation[4]{0.0, 0.0, 0.0, 1.0};  // xyzw
     };
 
-    // Owns the POSIX shared-memory segment K1Sensors reads. Same lifecycle rules
+    // Owns the head-pose shared-memory segment. Same lifecycle rules
     // as SharedImageWriter: stale segments removed on construction, segment
     // removed again on destruction, single-writer only.
     class SharedPoseWriter {
@@ -41,8 +39,8 @@ namespace k1sim::module::camera {
         SharedPoseWriter(const SharedPoseWriter&)            = delete;
         SharedPoseWriter& operator=(const SharedPoseWriter&) = delete;
 
-        // position: metres; orientation: quaternion xyzw. Frame contract matches
-        // NUbridge: head (pitch-link) pose in the yaw-only base footprint frame,
+        // position: metres; orientation: quaternion xyzw. The frame matches
+        // rt/head_pose: head (pitch-link) pose in the yaw-only base footprint frame,
         // i.e. Hrh = (translate(base_x, base_y, 0) * rotz(base_yaw))^-1 * Hwh.
         void publish(const double position[3], const double orientation_xyzw[4]);
 

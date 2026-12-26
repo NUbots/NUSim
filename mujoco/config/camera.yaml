@@ -3,12 +3,10 @@
 # Renders the MJCF "head" camera (models/k1/K1_22dof.xml, mounted on the
 # Head_2 body) offscreen at width x height @ fps and publishes rgb8 frames
 # into a Boost.Interprocess shared-memory segment matching NUbots'
-# input::K1Camera SharedImageHeader byte-for-byte. `segment` must match the
-# corresponding entry's `segment:` in NUbots_K1's
-# module/input/K1Camera/data/config/K1Camera.yaml (default below matches that
-# file's "Left Camera" entry: _boostercamera_head_rgb — NUbridge dropped the
-# "raw" from the topic name during RoboCup 2026. The right camera is not
-# rendered yet — K1Camera warn-retries on it harmlessly; stereo is future work).
+# input::NUSimCamera SharedImageHeader byte-for-byte. `segment` must match a
+# `segment:` in NUbots' module/input/NUSimCamera/data/config/NUSimCamera.yaml
+# (the default below is its "Left Camera"). The right camera is not rendered
+# yet; stereo is future work.
 #
 # Lens intrinsics (focal_length/fov/centre/k1/k2) are NOT configured here --
 # they're derived at runtime from the MJCF camera's fovy + width/height below
@@ -18,19 +16,18 @@
 
 segment: _boostercamera_head_rgb
 
-# Head-pose shared-memory segment (the NUbridge-era K1Sensors "NBPO" layout).
-# Head frame (0.08 m above Head_pitch, as the robot reports it; see
-# shared/sim/HeadPose.hpp) in the yaw-only base footprint frame. Current NUbots_K1
-# reads this pose over DDS instead (rt/head_pose, published by module::SdkBridge
-# from the same computation); this segment only serves older K1Sensors builds
-# that still read `head_pose: - segment:`. Empty string disables.
+# Head-pose shared-memory segment (an older NUbots "NBPO" layout). Head frame
+# (0.08 m above Head_pitch, as the robot reports it; see shared/sim/HeadPose.hpp)
+# in the yaw-only base footprint frame. Current NUbots reads this pose over DDS
+# instead (rt/head_pose, published by module::SdkBridge from the same
+# computation) and never opens this segment. Empty string disables.
 pose_segment: _head_pose
 
 # rgb8, so the segment carries width*height*3 pixel bytes after the header.
 # 544x448 is the real K1 head camera ("Left Camera": rectilinear, normalised focal
 # length 0.3725, i.e. 106.6 deg horizontal x 95.7 deg vertical field of view); the
 # MJCF camera's fovy (models/k1/K1_22dof.xml) is set to match. 730,368 bytes stays
-# well under K1Camera's 2 MiB MAX_IMAGE_BYTES and inside the MuJoCo default 640x480
+# well under NUSimCamera's default max_image_bytes (2 MiB) and inside the MuJoCo default 640x480
 # offscreen buffer (the models don't override <visual><global offwidth/offheight/>).
 width: 544
 height: 448
