@@ -18,7 +18,7 @@ Linux only. Build NUbots first (`./b target generic`, `./b build`), then, in NUS
 ./b match --game 1 --away-role <role>                # a different NUbots role for each team
 ./b match --game 2 --headless                        # no window
 ./b match --mode testing                             # you call the set plays from the window
-./b match --ground-truth                             # robots skip vision + localisation
+./b match --ground-truth                             # localisation uses the sim's pose and ball
 ```
 
 The window's Setup panel (press Change) picks the mode, the robots a side, each team's codebase and perception; Apply
@@ -32,9 +32,8 @@ and Restart closes the sim and `./b match` starts it again with the new setup.
 - `--mode freeplay`: `sim/soccer` alone, one robot on a field you choose, for a role you start from a terminal. It can
   obey a GameController running elsewhere.
 
-`--ground-truth` gives each robot a `NUSimGroundTruth.yaml` that switches NUbots' `input::NUSimGroundTruth` on: it takes
-the robot's pose and the ball from `rt/nusim/gt/robot` and `rt/nusim/gt/ball` in place of vision and localisation, and
-the role must include that module. Codebases other than NUbots are listed in `tools/match.py`'s `CODEBASES`; each needs
+The sim always publishes each robot's pose and the ball on `rt/nusim/gt/robot` and `rt/nusim/gt/ball`. `--ground-truth`
+sets `NUSIM_GROUND_TRUTH=true` for every robot, asking its code to use them in place of its own perception. Codebases other than NUbots are listed in `tools/match.py`'s `CODEBASES`; each needs
 a way to start one player per robot before it can be chosen.
 
 `./b match` starts `sim/match` and a hidden NUbots container per robot, and stops them all when the sim exits. Robot
@@ -44,12 +43,13 @@ skipped and everything else builds as normal. Settings are in `config/match.yaml
 
 ## Stock NUbots
 
-`./b match` needs no NUbots changes. Each container gets files that point stock binaries at their own robot:
+`./b match` needs no NUbots changes. Each container gets:
 
 - A FastDDS profile whose `portBase` is that of the robot's domain. NUbots always joins domain 0 and the SDK ignores a
   `domainId` in the profile, but ports are all that separates domains on the wire.
-- A `NUSimCamera.yaml` naming the robot's segment from `module::MatchCameras`.
-- A `FieldDescription.yaml` for the sim's field, as NUbots defaults to its 6.8 x 5 m lab field.
+- The environment every team's robot gets ([docs/MATCH_WINDOW.md](../../../docs/MATCH_WINDOW.md#codebases)).
+- The hostname `nusim<player_id>`, as NUbots' `./b run` gives it, so NUbots loads its `config/nusim/` platform config.
+  That config reads the environment, so the launcher never needs to know NUbots' modules or config files.
 
 Three things on the sim side support this:
 

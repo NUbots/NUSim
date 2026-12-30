@@ -8,16 +8,15 @@
     ./b match --game 2 --headless --web             no window; watch and run it all from the browser
 
 NUbots must be built first (./b target generic, ./b build there). Each robot runs in its own
-container, with its output in mujoco/<build dir>/match/robot<id>/log. Stock NUbots joins DDS domain 0
-and reads one camera, so each container gets files that point it at its own robot:
+container, with its output in mujoco/<build dir>/match/robot<id>/log. Every robot, whichever team's code it runs, gets
+the same environment (robot_environment, docs/MATCH_WINDOW.md#codebases): facts about the match, such as its camera
+segment, the field, which goal its team attacks and whether the match uses ground truth. Each codebase turns those into
+its own settings, so nothing here knows another codebase's modules or config files. Each container also gets a FastDDS
+profile whose portBase is the one for the robot's domain. The SDK ignores a domainId in the profile, but ports are all
+that separates domains on the wire.
 
-  * a FastDDS profile whose portBase is the one for the robot's domain. The SDK ignores a domainId
-    in the profile, but ports are all that separates domains on the wire.
-  * a NUSimCamera.yaml naming the robot's segment (see MatchCameras::segment).
-
-Every container also gets a FieldDescription.yaml for the sim's field: NUbots defaults to its 6.8 x 5 m
-lab field, and matching lines against the wrong field leaves robots lost. And a RobotCommunication.yaml
-that sends team messages to the match network's broadcast address.
+NUbots' containers are named nusim<player_id>, as NUbots' ./b run names them, so NUbots loads its nusim platform config
+(config/nusim/), which reads the environment.
 
 The sim and the robots live on their own docker network (NETWORK, SUBNET), one address each, so the GameController's
 broadcasts and the team messages never leave it. Robots share the sim's IPC namespace for its camera segments. The
@@ -70,26 +69,6 @@ PROFILE = """<?xml version="1.0" encoding="UTF-8" ?>
 </profiles>
 """
 
-CAMERA = """log_level: INFO
-cameras:
-  - segment: {segment}
-    name: Left Camera
-    id: 0
-"""
-
-
-# NUbots' FieldDescription.yaml preset keys, and where match.yaml's field has each value.
-# Read by NUbots' input::NUSimGroundTruth, which takes NUSim's rt/nusim/gt topics in place of vision + localisation.
-# Used only when the NUbots build has no NUSimGroundTruth.yaml of its own to start from (see ground_truth_config).
-GROUND_TRUTH = """log_level: INFO
-ground_truth: false
-robot_topic: rt/nusim/gt/robot
-ball_topic: rt/nusim/gt/ball
-world_to_field_yaw: 0.0
-timeout: 0.5
-warning_period: 5.0
-"""
-
 TEAM_NUMBERS = {name: team["number"] for name, team in TEAMS.items()}
 
 
@@ -118,18 +97,6 @@ CODEBASES = [
 ]
 NUBOTS_GAME_ROLES = TEAMS["NUbots"]["game_roles"]
 
-FIELD_PRESET = {
-    "FieldLength": "length",
-    "FieldWidth": "width",
-    "GoalWidth": "goal_width",
-    "GoalCrossbarHeight": "goal_height",
-    "GoalAreaLength": "goal_area_length",
-    "GoalAreaWidth": "goal_area_width",
-    "PenaltyMarkDistance": "penalty_mark_distance",
-    "PenaltyAreaLength": "penalty_area_length",
-    "PenaltyAreaWidth": "penalty_area_width",
-}
-
 
 def register(command):
     command.description = "Run a match: the sim with a hidden NUbots process per robot"
@@ -155,7 +122,7 @@ def register(command):
     command.add_argument(
         "--ground-truth",
         action="store_true",
-        help="robots take their pose and the ball from the sim instead of vision + localisation "
+        help="robots' localisation uses the sim's robot pose and ball in place of its own estimates "
         "(the default in game mode)",
     )
     command.add_argument("--vision", action="store_true", help="game mode: use vision + localisation after all")
@@ -194,24 +161,8 @@ def available_roles(nubots_target):
     return sorted(line.removeprefix(f"{CONTAINER_BUILD}/bin/") for line in found.split())
 
 
-def nubots_config(nubots_target, name, default=None):
-    """A config file from the NUbots build, or `default` if it has none (an error without one)."""
-    user = getpass.getuser()
-    found = subprocess.run(
-        ["docker", "run", "--rm", "--entrypoint", "cat",
-         "--volume", f"nubots_{nubots_target}_{user}_build:{CONTAINER_BUILD}",
-         f"{user}/nubots:{nubots_target}", f"{CONTAINER_BUILD}/config/{name}"],
-        capture_output=True, text=True,
-    )  # fmt: skip
-    if found.returncode == 0:
-        return found.stdout
-    if default is None:
-        sys.exit(f"error: the NUbots {nubots_target} build has no config/{name}. Build NUbots first (./b build there)")
-    return default
-
-
-def yolo_config(choice, nubots_target, session):
-    """Where Yolo should run, and the Yolo.yaml to mount for it (None keeps NUbots' own, on the GPU).
+def choose_vision_device(choice):
+    """Where robots should run vision: "cpu" or "gpu", for NUSIM_VISION_DEVICE.
 
     NUbots runs Yolo through TensorRT. Its image has TensorRT 10.3, which predates the RTX 50 series
     and fails on it ("Unsupported SM: 0xc00"), leaving the robots blind. Those GPUs fall back to the CPU.
@@ -235,50 +186,12 @@ def yolo_config(choice, nubots_target, session):
             )
         else:
             choice = "gpu"
-    if choice == "gpu":
-        return None
-    stock = nubots_config(nubots_target, "Yolo.yaml")
-    path = session / "Yolo.yaml"
-    path.write_text(re.sub(r"^device:.*$", "device: cpu", stock, flags=re.M))
-    return path
+    return choice
 
 
 def config_value(file, key):
     """A top-level scalar from a config file, which needn't parse the rest of it."""
     return re.search(rf"^{key}:\s*([^\s#]+)", (MUJOCO / "config" / file).read_text(), re.M).group(1)
-
-
-def field_value(key):
-    return float(re.search(rf"^  {key}:\s*(\S+)", (MUJOCO / "config/match.yaml").read_text(), re.M).group(1))
-
-
-def field_description(nubots_target):
-    """NUbots' FieldDescription.yaml, changed to describe the sim's field."""
-    stock = nubots_config(nubots_target, "FieldDescription.yaml")
-
-    preset = "".join(f"    {name}: {field_value(key)}\n" for name, key in FIELD_PRESET.items())
-    preset += f"    CenterCircleDiameter: {2 * field_value('center_circle_radius')}\n    GoalDepth: 0.6\n"
-    text = re.sub(r"^field_type:.*$", "field_type: nusim", stock, flags=re.M)
-    text = re.sub(r"^BallRadius:.*$", f"BallRadius: {field_value('ball_radius')}", text, flags=re.M)
-    text = re.sub(r"^LineWidth:.*$", f"LineWidth: {field_value('line_width')}", text, flags=re.M)
-    return text.replace("presets:\n", f"presets:\n  nusim:\n{preset}", 1)
-
-
-def ground_truth_config(nubots_target):
-    """The NUbots build's own NUSimGroundTruth.yaml, for start_robot to change per robot.
-
-    Starting from the build's file keeps every key its module reads. A file written from scratch here goes stale
-    whenever NUbots adds a key: the module's config then fails to load and it listens on no topic at all, so the
-    robots quietly fall back to vision and localisation.
-    """
-    stock = nubots_config(nubots_target, "NUSimGroundTruth.yaml", default="")
-    return stock if "ground_truth:" in stock else GROUND_TRUTH
-
-
-def robot_communication(nubots_target):
-    """NUbots' RobotCommunication.yaml, with team messages sent to the match network's broadcast address."""
-    text = set_key(nubots_config(nubots_target, "RobotCommunication.yaml"), "broadcast_ip", f'"{broadcast_address()}"')
-    return set_key(text, "log_level", os.environ.get("K1SIM_ROBOT_COMMS_LOG", "INFO"))
 
 
 def set_key(text, key, value):
@@ -428,7 +341,33 @@ def camera_segment(robot):
     return base if robot["robot_id"] == 1 else f"{base}_robot{robot['robot_id']}"
 
 
-def start_robot(codebase, robot, slot, role, session, nubots_target, ground_truth, first_team):
+def robot_environment(robot, slot, first_team, ground_truth, device):
+    """The environment every robot's player gets, whichever team's code it runs (docs/MATCH_WINDOW.md#codebases).
+
+    These are facts about the match only. Each codebase turns them into its own settings: another team's fork in its
+    nusim/run.sh, and NUbots in its own config/nusim/ files.
+    """
+    return {
+        "FASTRTPS_DEFAULT_PROFILES_FILE": "/robot/fastdds.xml",
+        "NUSIM_TEAM": robot["team_id"],
+        "NUSIM_PLAYER": robot["player_id"],
+        "NUSIM_ROBOT_ID": robot["robot_id"],
+        "NUSIM_CAMERA": camera_segment(robot),
+        "NUSIM_START_POSE": start_pose(slot),
+        "NUSIM_FIELD": FIELDS[0],
+        # The first team defends the sim's -x goal
+        "NUSIM_ATTACKS_POSITIVE_X": "true" if first_team else "false",
+        "NUSIM_BROADCAST": broadcast_address(),
+        "NUSIM_GROUND_TRUTH": "true" if ground_truth else "false",
+        "NUSIM_VISION_DEVICE": device,
+    }
+
+
+def env_flags(environment):
+    return [flag for name, value in environment.items() for flag in ("--env", f"{name}={value}")]
+
+
+def start_robot(codebase, robot, role, session, nubots_target, environment):
     """Start one robot's player in its own container, with its output in robot<id>/log."""
     directory = session / f"robot{robot['robot_id']}"
     directory.mkdir(parents=True, exist_ok=True)
@@ -436,16 +375,16 @@ def start_robot(codebase, robot, slot, role, session, nubots_target, ground_trut
     if codebase == "Nobody":
         return None
     if "install" in TEAMS[codebase]:
-        command = team_command(codebase, robot, slot, directory)
+        command = team_command(codebase, robot, directory, environment)
     else:
-        command = nubots_command(robot, role, directory, session, nubots_target, ground_truth, first_team)
+        command = nubots_command(robot, role, directory, nubots_target, environment)
     log = (directory / "log").open("w")
     return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
 
 
-def team_command(name, robot, slot, directory):
-    """Another team's player for one robot: its image, with the environment every team's gets
-    (docs/MATCH_WINDOW.md#codebases), which its fork's nusim/run.sh starts it from."""
+def team_command(name, robot, directory, environment):
+    """Another team's player for one robot: its image, with the environment every team's gets, which its fork's
+    nusim/run.sh starts it from."""
     gdb = bool(os.environ.get("K1SIM_TEAM_GDB"))
     return [
         "docker", "run", "--rm",
@@ -454,50 +393,28 @@ def team_command(name, robot, slot, directory):
         *TEAMS[name].get("docker", []),
         # As root, FastDDS shared memory with the sim fails.
         "--user", f"{os.getuid()}:{os.getgid()}",
-        "--env", "FASTRTPS_DEFAULT_PROFILES_FILE=/robot/fastdds.xml",
-        "--env", f"NUSIM_TEAM={robot['team_id']}",
-        "--env", f"NUSIM_PLAYER={robot['player_id']}",
-        "--env", f"NUSIM_ROBOT_ID={robot['robot_id']}",
-        "--env", f"NUSIM_CAMERA={camera_segment(robot)}",
-        "--env", f"NUSIM_START_POSE={start_pose(slot)}",
+        *env_flags(environment),
         *(["--env", "NUSIM_GDB=1", "--cap-add", "SYS_PTRACE"] if gdb else []),
         "--volume", f"{directory}:/robot:ro",
         team_image(name),
     ]  # fmt: skip
 
 
-def nubots_command(robot, role, directory, session, nubots_target, ground_truth, first_team):
-    """NUbots' role for one robot."""
-    (directory / "NUSimCamera.yaml").write_text(CAMERA.format(segment=camera_segment(robot)))
-    # NUbots' field frame has its own goal on +x. The first team defends the sim's -x goal.
-    yaw = math.pi if first_team else 0.0
-    truth = (session / "NUSimGroundTruth.yaml").read_text()
-    for key, value in (
-        ("ground_truth", "true"),
-        ("world_to_field_yaw", yaw),
-        ("log_level", os.environ.get("K1SIM_GROUND_TRUTH_LOG", "INFO")),
-    ):
-        truth = set_key(truth, key, value)
-    (directory / "NUSimGroundTruth.yaml").write_text(truth)
-    truth_config = f"{CONTAINER_BUILD}/config/NUSimGroundTruth.yaml"
-    truth_mount = ["--volume", f"{directory}/NUSimGroundTruth.yaml:{truth_config}:ro"] if ground_truth else []
-
+def nubots_command(robot, role, directory, nubots_target, environment):
+    """NUbots' role for one robot. NUbots reads the environment in its own config/nusim/ files, so nothing here needs
+    to know its modules or config."""
     user = getpass.getuser()
     return [
         "docker", "run", "--rm",
         "--name", container(robot),
+        # NUbots picks its platform config (config/nusim/) from the hostname's letters
+        "--hostname", f"nusim{robot['player_id']}",
         *robot_container_flags(robot),
         "--user", f"{os.getuid()}:{os.getgid()}",
         "--workdir", CONTAINER_BUILD,
-        "--env", "FASTRTPS_DEFAULT_PROFILES_FILE=/robot/fastdds.xml",
+        *env_flags(environment),
         "--volume", f"nubots_{nubots_target}_{user}_build:{CONTAINER_BUILD}",
         "--volume", f"{directory}:/robot:ro",
-        "--volume", f"{directory}/NUSimCamera.yaml:{CONTAINER_BUILD}/config/NUSimCamera.yaml:ro",
-        "--volume", f"{session}/FieldDescription.yaml:{CONTAINER_BUILD}/config/FieldDescription.yaml:ro",
-        "--volume", f"{session}/RobotCommunication.yaml:{CONTAINER_BUILD}/config/RobotCommunication.yaml:ro",
-        *truth_mount,
-        *(["--volume", f"{session}/Yolo.yaml:{CONTAINER_BUILD}/config/Yolo.yaml:ro"]
-          if (session / "Yolo.yaml").exists() else []),
         # Extra config overrides for every robot, e.g. a module's yaml with log_level: DEBUG:
         # K1SIM_ROBOT_MOUNTS="/abs/FieldPlayer.yaml:config/FieldPlayer.yaml,..."
         *(flag for mount in filter(None, os.environ.get("K1SIM_ROBOT_MOUNTS", "").split(","))
@@ -523,7 +440,7 @@ def interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
-def run_once(setup, session, nubots_target, headless, rtf, web):
+def run_once(setup, session, nubots_target, device, headless, rtf, web):
     """One sim session with its robots. Returns the window's next setup, or None once the sim just exits."""
     mode = setup["mode"]
     stop_containers(roster(3))  # from a run that didn't finish, whatever its size
@@ -598,15 +515,15 @@ def run_once(setup, session, nubots_target, headless, rtf, web):
         processes = {}
         for index, robot in enumerate(robots):
             first_team = robot["team_id"] == robots[0]["team_id"]
+            slot = index % setup["game"]  # its slot in its team's lineup
+            environment = robot_environment(robot, slot, first_team, setup["ground_truth"], device)
             process = start_robot(
                 codebases[0] if first_team else codebases[1],
                 robot,
-                index % setup["game"],  # its slot in its team's lineup
                 roles[0] if first_team else roles[1],
                 session,
                 nubots_target,
-                setup["ground_truth"],
-                first_team,
+                environment,
             )
             if process is not None:
                 processes[robot["robot_id"]] = process
@@ -702,11 +619,7 @@ def run(
 
     session = MUJOCO / build_dir() / "match"
     session.mkdir(parents=True, exist_ok=True)
-    (session / "FieldDescription.yaml").write_text(field_description(nubots_target))
-    (session / "NUSimGroundTruth.yaml").write_text(ground_truth_config(nubots_target))
-    (session / "RobotCommunication.yaml").write_text(robot_communication(nubots_target))
-    (session / "Yolo.yaml").unlink(missing_ok=True)
-    yolo_config(vision_device, nubots_target, session)
+    device = choose_vision_device(vision_device)
 
     # Closing the terminal or killing this script mustn't leave containers behind.
     signal.signal(signal.SIGTERM, interrupt)
@@ -743,7 +656,7 @@ def run(
     )
     try:
         while setup is not None:
-            setup = run_once(setup, session, nubots_target, headless, rtf, web)
+            setup = run_once(setup, session, nubots_target, device, headless, rtf, web)
     except KeyboardInterrupt:
         pass
     finally:

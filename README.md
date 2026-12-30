@@ -11,7 +11,7 @@ sim/soccer  (native macOS / Linux docker container, NUClear)
    MuJoCo physics + servo/mode machine + head camera + GLFW viewer + GameController supervisor
         │  Booster SDK over FastDDS (domain 0)            │  camera frames → shared memory
         ▼                                                 ▼
- NUbots_K1  (K1WalkPolicy / K1GetUpPolicy, behaviour)   input::K1Camera → ImageCompressor → NUsight
+ NUbots_K1  (K1WalkPolicy / K1GetUpPolicy, behaviour)   input::NUSimCamera → ImageCompressor → NUsight
         ▲
         │  RoboCup GameController (UDP, direct)
 ```
@@ -19,8 +19,8 @@ sim/soccer  (native macOS / Linux docker container, NUClear)
 - **One process** simulates the K1 body — physics, servos, mode machine and fall detection — while the
   locomotion policies run on the NUbots side and drive it through CUSTOM mode + `rt/joint_ctrl`, exactly as
   they drive the real robot. No Booster downloads, no separate motion runner.
-- **Vision** is rendered by MuJoCo and handed to NUbots' *unchanged* `input::K1Camera` over shared memory,
-  so `CompressedImage` reaches **NUsight** exactly as on the real robot.
+- **Vision** is rendered by MuJoCo and handed to NUbots' `input::NUSimCamera` over shared memory, which emits
+  the same `Image` as the robot's camera, so `CompressedImage` reaches **NUsight** exactly as on the real robot.
 - **GameController** is heard directly by NUbots over the network; the sim additionally runs a supervisor
   that places the ball/robots per game phase.
 
@@ -243,10 +243,10 @@ no build flag, no shim and no code change — the same code path they use agains
   takes ONE comma-separated argument and **replaces** the default — re-include the FastDDS var or all DDS dies.
 - **Vision is not DDS.** Head-camera frames are rendered offscreen and written to a Boost.Interprocess
   shared-memory segment (`_boostercamera_head_rgb`, rgb8 544×448 @ 30 Hz) whose header matches NUbots'
-  `input::K1Camera` byte-for-byte; head pose goes to a second segment (`_head_pose`, `K1Sensors` "NBPO"
-  layout) and is the only path torso tilt takes into NUbots, i.e. what makes fall detection and the get-up
-  chain work. Segment names must match `K1Camera.yaml` / `K1Sensors.yaml` on the NUbots side. Only the left
-  camera is rendered — `K1Camera` warn-retries harmlessly on the right one; stereo is future work.
+  `input::NUSimCamera` byte-for-byte. The segment name must match `NUSimCamera.yaml` on the NUbots side. Head
+  pose reaches NUbots over DDS (`rt/head_pose`, from `module::SdkBridge`), as on the robot; the `_head_pose`
+  segment is an older layout current NUbots no longer reads. Only the left camera is rendered; stereo is
+  future work.
 
 ## GameController
 

@@ -12,9 +12,8 @@ namespace k1sim::module {
 
     // Renders the K1's head camera offscreen (MuJoCo mjv/mjr) and publishes rgb8
     // frames into a Boost.Interprocess shared-memory segment matching NUbots'
-    // K1Camera SharedImageHeader byte-for-byte, so the unchanged input::K1Camera
-    // reads them -> ImageCompressor -> NetworkForwarder -> NUsight. No NUbots-side
-    // changes.
+    // NUSimCamera SharedImageHeader byte-for-byte, so input::NUSimCamera reads
+    // them -> ImageCompressor -> NetworkForwarder -> NUsight.
     //
     // Threading: all MuJoCo GL calls must happen on the one thread that holds the
     // GL context current. module::Viewer already owns NUClear's MainThread for its

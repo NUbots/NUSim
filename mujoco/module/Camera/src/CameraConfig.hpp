@@ -11,16 +11,16 @@
 namespace k1sim::module::camera {
 
     struct CameraConfig {
-        // POSIX shared-memory segment name. Must match the corresponding entry's
-        // `segment:` in NUbots_K1's module/input/K1Camera/data/config/K1Camera.yaml
-        // (default below matches that file's "Left Camera" entry).
+        // POSIX shared-memory segment name. Must match a `segment:` in NUbots'
+        // module/input/NUSimCamera/data/config/NUSimCamera.yaml (the default below
+        // is its "Left Camera").
         std::string segment = "_boostercamera_head_rgb";
 
-        // Head-pose segment K1Sensors reads (K1Sensors.yaml `segment:`). Empty disables.
+        // Head-pose segment in an older NUbots layout; current NUbots doesn't read it. Empty disables.
         std::string pose_segment = "_head_pose";
 
         // Render resolution. rgb8, so the segment carries width*height*3 pixel bytes
-        // after the header -- keep this under K1Camera's MAX_IMAGE_BYTES (2 MiB); the
+        // after the header -- keep this under NUSimCamera's max_image_bytes (2 MiB); the
         // 640x480 default (921600 bytes) leaves plenty of margin. Must also not exceed
         // the compiled model's <visual><global offwidth/offheight/> (MuJoCo default
         // 640x480, unmodified by any scene in this repo) -- Camera checks this at

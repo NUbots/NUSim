@@ -22,9 +22,9 @@ namespace k1sim::module {
 
     namespace {
 
-        // Mirrors K1Camera.cpp's MAX_IMAGE_BYTES exactly -- the reader drops (logs WARN
-        // and skips) any frame whose data_size exceeds this, so it's not enough to just
-        // fit in the segment; we must fit in what the reader will accept.
+        // Mirrors the default max_image_bytes in NUbots' NUSimCamera.yaml -- the reader
+        // drops (logs WARN and skips) any frame whose data_size exceeds it, so it's not
+        // enough to just fit in the segment; we must fit in what the reader will accept.
         constexpr std::size_t kMaxImageBytes = 2 * 1024 * 1024;
 
         // Avoid M_PI: not reliably available under this project's -std=c++17 build (see
@@ -80,7 +80,7 @@ namespace k1sim::module {
                                           cfg.width,
                                           "x",
                                           cfg.height,
-                                          "rgb8 exceeds K1Camera's MAX_IMAGE_BYTES (2 MiB) -- the reader would drop "
+                                          "rgb8 exceeds NUSimCamera's max_image_bytes (2 MiB) -- the reader would drop "
                                           "every frame. Lower width/height in config/camera.yaml.");
             return;
         }
@@ -98,8 +98,8 @@ namespace k1sim::module {
         }
 
         // Created from config alone (doesn't need the model), so the segment exists
-        // whether the sim or NUbots' K1Camera process starts first -- K1Camera
-        // retries opening it every 500 ms until it appears.
+        // whether the sim or NUbots' NUSimCamera starts first -- NUSimCamera
+        // retries opening it until it appears.
         std::unique_ptr<camera::SharedImageWriter> writer;
         try {
             writer = std::make_unique<camera::SharedImageWriter>(cfg.segment, cfg.width, cfg.height);
@@ -123,9 +123,8 @@ namespace k1sim::module {
         mjData* data          = handles_.data;
         std::mutex* sim_mutex = handles_.mutex;
 
-        // Head-pose segment for K1Sensors (the "NBPO" pose NUbridge publishes on the
-        // real robot). Torso tilt reaches NUbots only through this pose, so it is
-        // what makes fall detection / GetUp work in sim.
+        // Head-pose segment in the older "NBPO" layout. Current NUbots reads the head
+        // pose over DDS (rt/head_pose) instead; see config/camera.yaml's pose_segment.
         std::unique_ptr<camera::SharedPoseWriter> pose_writer;
         if (!cfg.pose_segment.empty()) {
             try {
@@ -187,7 +186,7 @@ namespace k1sim::module {
 
         const mjrRect viewport{0, 0, cfg.width, cfg.height};
         std::vector<unsigned char> raw(frame_bytes);      // mjr_readPixels output: bottom-up (OpenGL convention)
-        std::vector<unsigned char> flipped(frame_bytes);  // top-down, matches what K1Camera/NUsight expect
+        std::vector<unsigned char> flipped(frame_bytes);  // top-down, matches what NUSimCamera/NUsight expect
 
         // Pinhole intrinsics derived from the MJCF camera's fovy + configured
         // resolution (MuJoCo has no lens-distortion model, so k1/k2 published via
@@ -251,7 +250,7 @@ namespace k1sim::module {
             mjr_render(viewport, &scn, &con);
             mjr_readPixels(raw.data(), nullptr, viewport, &con);
 
-            // mjr_readPixels is bottom-up (OpenGL convention); K1Camera/NUsight
+            // mjr_readPixels is bottom-up (OpenGL convention); NUSimCamera/NUsight
             // expect top-down rgb8 like any normal image buffer, so flip row order
             // once here rather than downstream.
             for (int row = 0; row < cfg.height; ++row) {
