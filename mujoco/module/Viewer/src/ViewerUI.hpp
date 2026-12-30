@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "shared/message/MatchMessages.hpp"
+#include "shared/sim/Perception.hpp"
 
 namespace k1sim::module::viewer {
 
@@ -38,9 +39,8 @@ namespace k1sim::module::viewer {
         int away_codebase = 0;
         int home_role     = 0;  // indices into roles (Testing Room only; a game always runs the match role)
         int away_role     = 0;
-        bool ground_truth = false;  // robots take pose + ball from the sim instead of vision + localisation
-        int field         = 0;      // index into fields (Free Play only; matches use the middle field)
-        int robots        = 1;      // Free Play: robots on the field
+        int field         = 0;  // index into fields (Free Play only; matches use the middle field)
+        int robots        = 1;  // Free Play: robots on the field
 
         bool operator==(const Setup&) const = default;
     };
@@ -71,6 +71,9 @@ namespace k1sim::module::viewer {
         std::string web_url;  // the browser viewer's address, when it is being served
         Setup running;
         Setup wanted;
+        // Which parts of perception the NUbots robots take from ground truth. Changed during the game, without a
+        // restart.
+        k1sim::perception::Channels perception;
 
         // Testing Room: the built-in GameController (module::Referee) operated by hand. `legal` lists the
         // decisions the rules allow right now ("kickoff:home", "set", "play", ...); empty = not known yet.
@@ -138,10 +141,11 @@ namespace k1sim::module::viewer {
             int player = 0;
         };
         std::vector<Referee> referee;
-        bool restart = false;                              // relaunch with UIState::wanted
-        std::optional<std::pair<int, int>> call_set_play;  // (team, SetPlay)
-        bool release_set_play = false;                     // ball free
-        std::optional<std::array<double, 2>> place_ball;   // x, y
+        bool restart = false;                                   // relaunch with UIState::wanted
+        std::optional<k1sim::perception::Channels> perception;  // change the perception channels
+        std::optional<std::pair<int, int>> call_set_play;       // (team, SetPlay)
+        bool release_set_play = false;                          // ball free
+        std::optional<std::array<double, 2>> place_ball;        // x, y
     };
 
     class ViewerUI {

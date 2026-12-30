@@ -416,7 +416,7 @@ Re-read this section and §2 before touching the invocation.
 
 These are **not** part of the Booster SDK surface. A real robot never publishes or listens on
 them. They exist so NUbots-side tools can validate estimators against the simulator and drive
-repeatable ball scenarios without a GameController. All three use `nav_msgs::msg::dds_::Odometry_`,
+repeatable ball scenarios without a GameController. All of them use `nav_msgs::msg::dds_::Odometry_`,
 which both NUSim and NUbots_K1 already generate, so neither side needs new IDL. Topic names are
 in `shared/k1/NUSimApi.hpp`. QoS: the writers use `state_writer_qos()` and the command reader
 uses `rpc_request_reader_qos(5)` (§4).
@@ -425,9 +425,10 @@ uses `rpc_request_reader_qos(5)` (§4).
 |---|---|---|
 | `rt/nusim/gt/ball` | sim → client | 50 Hz (every `SimStateUpdate`), only while the scene has a free `ball` body with a `ball` geom |
 | `rt/nusim/gt/robot` | sim → client | 50 Hz |
+| `rt/nusim/gt/robots` | sim → client | 50 Hz, one sample per robot in the match |
 | `rt/nusim/ball_command` | client → sim | on demand |
 
-**Ground truth (`gt/ball`, `gt/robot`)**
+**Ground truth (`gt/ball`, `gt/robot`, `gt/robots`)**
 - `header.stamp` is the **wall clock** (system clock, UTC epoch) when the physics snapshot was taken, so a client on the same host can time-align it with its own estimates.
 - `header.frame_id` and `child_frame_id` are both `"world"`. Unlike `rt/odom`, the twist here is in the **world** frame. The world is the MuJoCo world, which is the field frame of the scene.
 - `gt/ball`:
@@ -436,6 +437,7 @@ uses `rpc_request_reader_qos(5)` (§4).
   - `twist.angular` is the spin, in world axes.
   - The orientation is always identity: a uniform ball's orientation carries no information.
 - `gt/robot`: the Trunk's pose, linear velocity and angular velocity (world axes). This is the same state `rt/odometer_state` and `rt/odom` are derived from.
+- `gt/robots`: every robot's Trunk, as `gt/robot`, the receiving robot included. Each cycle writes one sample per robot. `child_frame_id` names the robot as `"team<team_id>/player<player_id>"` (the match-wide team number and team-local player number of `docs/MULTI_ROBOT_DATA_CONTRACT.md`). It lets a client run without vision: where the other robots are, without detecting them.
 
 **Ball command (`ball_command`)**
 - `header.frame_id` selects the frame of `pose.position`, `twist.linear` and `twist.angular`:

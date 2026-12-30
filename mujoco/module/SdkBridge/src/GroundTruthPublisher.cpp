@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 #include "Odometry.h"
 #include "OdometryPubSubTypes.h"
@@ -47,6 +48,9 @@ namespace k1sim::module::sdkbridge {
             dds.create_writer<Odometry_PubSubType>(k1sim::nusim::TOPIC_GT_BALL, DdsParticipant::state_writer_qos());
         robot_writer_ =
             dds.create_writer<Odometry_PubSubType>(k1sim::nusim::TOPIC_GT_ROBOT, DdsParticipant::state_writer_qos());
+        // Deep enough to hold one cycle of a full 11 v 11 match
+        robots_writer_ =
+            dds.create_writer<Odometry_PubSubType>(k1sim::nusim::TOPIC_GT_ROBOTS, DdsParticipant::state_writer_qos(22));
     }
 
     void GroundTruthPublisher::publish(const k1sim::message::SimStateUpdate& update) {
@@ -64,6 +68,17 @@ namespace k1sim::module::sdkbridge {
                                       update.ball.lin_vel,
                                       update.ball.ang_vel);
             ball_writer_->write(&ball);
+        }
+    }
+
+    void GroundTruthPublisher::publish_robots(const k1sim::message::RobotStatesUpdate& update) {
+        for (const auto& state : update.robots) {
+            const auto& base = state.base;
+            auto robot =
+                make_odometry(state.wall_time_ns, {base.x, base.y, base.z}, base.quat, base.lin_vel, base.ang_vel);
+            robot.child_frame_id("team" + std::to_string(state.identity.team_id) + "/player"
+                                 + std::to_string(state.identity.player_id));
+            robots_writer_->write(&robot);
         }
     }
 

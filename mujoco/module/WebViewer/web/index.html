@@ -96,6 +96,9 @@
   .ui .stepper span:first-child { flex: 1; }
   .ui .stepper button { width: 30px; padding: 5px 0; }
   .ui .stepper b { width: 30px; text-align: center; font-variant-numeric: tabular-nums; }
+  .ui .choice { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .ui .choice span { flex: 1; }
+  .ui .choice button { width: 72px; padding: 5px 0; }
   .ui .label { margin: 8px 0 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
   .ui .label.l { color: var(--left); }
   .ui .label.r { color: var(--right); }
@@ -180,10 +183,15 @@
         <select id="awayCodebase" aria-label="Away team's software"></select>
         <p class="note warn" id="awayNote"></p>
         <select id="awayRole" aria-label="Away team's role"></select>
+      </div>
 
+      <!-- Applied to the NUbots robots straight away, without a restart -->
+      <div id="perception" hidden>
         <h4>Perception</h4>
-        <div class="row"><button id="useVision">Vision</button><button id="useTruth">Ground truth</button></div>
-        <p class="note" id="perceptionAbout"></p>
+        <div class="choice"><span>Own position</span><button data-channel="field" data-truth="0">Vision</button><button data-channel="field" data-truth="1">Truth</button></div>
+        <div class="choice"><span>Ball</span><button data-channel="ball" data-truth="0">Vision</button><button data-channel="ball" data-truth="1">Truth</button></div>
+        <div class="choice"><span>Other robots</span><button data-channel="robots" data-truth="0">Vision</button><button data-channel="robots" data-truth="1">Truth</button></div>
+        <p class="note">Truth: NUbots robots are given it by the sim instead of using their camera. Applies straight away, without a restart.</p>
       </div>
 
       <h4>Environment</h4>

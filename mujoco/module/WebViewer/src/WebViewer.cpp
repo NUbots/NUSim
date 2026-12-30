@@ -13,6 +13,7 @@
 #include "shared/CliOptions.hpp"
 #include "shared/k1/BoosterApi.hpp"
 #include "shared/message/Commands.hpp"
+#include "shared/sim/Perception.hpp"
 #include "shared/util/Config.hpp"
 #include "shared/util/RobotRoster.hpp"
 
@@ -216,6 +217,8 @@ namespace k1sim::module {
         });
 
         on<Every<200, std::chrono::milliseconds>, Single>().then([this] { publish_sim(); });
+        // The window can change them too
+        on<Every<1, std::chrono::seconds>, Single>().then([this] { publish_perception(); });
 
         // Only arrives while module::Supervisor is enabled (supervisor.yaml) and a GameController is on the network.
         on<Trigger<message::GameState>>().then(
@@ -260,7 +263,6 @@ namespace k1sim::module {
                 out["launcher"]     = true;
                 out["mode"]         = mode_;
                 out["game"]         = json.value("game", 1);
-                out["groundTruth"]  = json.value("ground_truth", false);
                 out["robots"]       = json.value("robots", 1);
                 out["field"]        = json.value("field", std::string("middle"));
                 out["homeCodebase"] = json.value("home_codebase", std::string("NUbots"));
@@ -362,6 +364,15 @@ namespace k1sim::module {
         }
         if (action == "restart") {
             restart(query);
+            return;
+        }
+        if (action == "perception") {
+            if (launcher_) {
+                k1sim::perception::request(
+                    cli().session,
+                    {text_of(query, "field") == "1", text_of(query, "ball") == "1", text_of(query, "robots") == "1"});
+                publish_perception();
+            }
             return;
         }
 
@@ -510,6 +521,15 @@ namespace k1sim::module {
         }
     }
 
+    void WebViewer::publish_perception() {
+        if (!launcher_) {
+            return;
+        }
+        nlohmann::json out = k1sim::perception::to_json(k1sim::perception::read(cli().session));
+        out["type"]        = "perception";
+        stream_->set_state("perception", out.dump());
+    }
+
     void WebViewer::restart(const Query& query) {
         if (!launcher_) {
             return;  // nothing would start the sim again
@@ -524,10 +544,9 @@ namespace k1sim::module {
         if (mode.empty()) {
             return;
         }
-        json["mode"]         = mode;
-        json["game"]         = std::clamp(static_cast<int>(number_of(query, "game", 1.0)), 1, 3);
-        json["robots"]       = std::clamp(static_cast<int>(number_of(query, "robots", 1.0)), 1, 6);
-        json["ground_truth"] = text_of(query, "ground_truth") == "1";
+        json["mode"]   = mode;
+        json["game"]   = std::clamp(static_cast<int>(number_of(query, "game", 1.0)), 1, 3);
+        json["robots"] = std::clamp(static_cast<int>(number_of(query, "robots", 1.0)), 1, 6);
         const std::pair<const char*, const std::vector<std::string>*> choices[] = {{"home_codebase", &codebases_},
                                                                                    {"away_codebase", &codebases_},
                                                                                    {"field", &fields_},

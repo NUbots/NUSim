@@ -1,5 +1,6 @@
 // Exercise the production Simulation -> Locomotion -> SdkBridge path, not a
 // synthetic router. Two clients use unchanged Booster topics in separate domains.
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <fastdds/dds/subscriber/SampleInfo.hpp>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <nuclear>
 #include <stdexcept>
@@ -94,6 +96,7 @@ namespace {
         DataReader* head;
         DataReader* gt_robot;
         DataReader* gt_ball;
+        DataReader* gt_robots;
         LowState_ latest;
         Pose_ latest_head;
         bool seen      = false;
@@ -101,6 +104,8 @@ namespace {
         // rt/nusim/gt/robot samples seen in this domain, and the ball ones
         std::vector<std::array<double, 2>> gt_robot_xy;
         std::size_t gt_ball_count = 0;
+        // rt/nusim/gt/robots: the latest x of each robot, by child_frame_id
+        std::map<std::string, double> gt_robots_x;
         explicit Client(int domain) : dds(domain) {
             request =
                 dds.create_writer<booster_msgs::msg::dds_::RpcReqMsg_PubSubType>(k1sim::booster::TOPIC_RPC_REQUEST,
@@ -128,7 +133,11 @@ namespace {
                 dds.create_reader<nav_msgs::msg::dds_::Odometry_PubSubType>(k1sim::nusim::TOPIC_GT_BALL,
                                                                             DdsParticipant::rpc_request_reader_qos(),
                                                                             nullptr);
-            require(request && command && response && sensors && head && gt_robot && gt_ball,
+            gt_robots =
+                dds.create_reader<nav_msgs::msg::dds_::Odometry_PubSubType>(k1sim::nusim::TOPIC_GT_ROBOTS,
+                                                                            DdsParticipant::rpc_request_reader_qos(22),
+                                                                            nullptr);
+            require(request && command && response && sensors && head && gt_robot && gt_ball && gt_robots,
                     "DDS client endpoints failed");
         }
         bool discovered() {
@@ -155,6 +164,11 @@ namespace {
             while (gt_ball->take_next_sample(&odom, &info) == ReturnCode_t::RETCODE_OK) {
                 if (info.valid_data) {
                     ++gt_ball_count;
+                }
+            }
+            while (gt_robots->take_next_sample(&odom, &info) == ReturnCode_t::RETCODE_OK) {
+                if (info.valid_data) {
+                    gt_robots_x[odom.child_frame_id()] = odom.pose().pose().position().x();
                 }
             }
             Pose_ pose;
@@ -287,6 +301,20 @@ int main() {
         }
         for (const auto& xy : second.gt_robot_xy) {
             require(xy[0] < -1.5, "robot 1's ground truth leaked into robot 2's domain");
+        }
+        // Unlike rt/nusim/gt/robot, rt/nusim/gt/robots carries both robots in both domains, named apart
+        wait_for(
+            [&] {
+                first.read_sensors();
+                second.read_sensors();
+                return first.gt_robots_x.size() == 2 && second.gt_robots_x.size() == 2;
+            },
+            "rt/nusim/gt/robots did not carry both robots to both domains");
+        for (const auto* client : {&first, &second}) {
+            const auto near = std::count_if(client->gt_robots_x.begin(),
+                                            client->gt_robots_x.end(),
+                                            [](const auto& robot) { return robot.second > -1.5; });
+            require(near == 1, "rt/nusim/gt/robots should hold one robot on each side of x = -1.5");
         }
         std::puts("production two-robot DDS head/joint/mode/RPC isolation passed");
     }

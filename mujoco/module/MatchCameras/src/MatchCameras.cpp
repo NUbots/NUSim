@@ -5,6 +5,9 @@
 #include <cstring>
 #include <memory>
 #include <mujoco/mujoco.h>
+#include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "module/Camera/src/OffscreenContext.hpp"
@@ -18,6 +21,10 @@
 namespace k1sim::module {
 
     namespace {
+
+        // Without an OpenGL context: how often to try again, and how often to say so
+        constexpr std::chrono::seconds CONTEXT_RETRY_PERIOD{2};
+        constexpr std::chrono::seconds CONTEXT_COMPLAINT_PERIOD{30};
 
         struct RobotCamera {
             int id = -1;
@@ -53,15 +60,47 @@ namespace k1sim::module {
     }
 
     void MatchCameras::render_loop(camera::CameraConfig cfg) {
-        matchcameras::GpuEglContext gpu(cfg.width, cfg.height);
+        // A GPU that can't be had now (its memory full, say) may be free in a moment, so keep trying rather than
+        // leave the whole match without cameras
+        std::optional<matchcameras::GpuEglContext> gpu;
         std::unique_ptr<camera::OffscreenContext> fallback;
-        if (!gpu.valid()) {
-            log<NUClear::LogLevel::WARN>("MatchCameras: no GPU found through EGL, so cameras may be slow");
-            fallback = std::make_unique<camera::OffscreenContext>(cfg.width, cfg.height);
-            if (!fallback->valid()) {
-                log<NUClear::LogLevel::ERROR>("MatchCameras: no offscreen OpenGL context, so no camera frames");
-                return;
+        int attempts        = 0;
+        auto last_complaint = std::chrono::steady_clock::time_point{};
+        while (running_.load(std::memory_order_acquire)) {
+            ++attempts;
+            gpu.emplace(cfg.width, cfg.height);
+            if (gpu->valid()) {
+                break;
             }
+            const std::string reason = gpu->failure();
+            gpu.reset();
+            fallback = std::make_unique<camera::OffscreenContext>(cfg.width, cfg.height);
+            if (fallback->valid()) {
+                log<NUClear::LogLevel::WARN>("MatchCameras: no GPU found through EGL (",
+                                             reason,
+                                             "), so cameras may be slow");
+                break;
+            }
+            fallback.reset();
+            const auto now = std::chrono::steady_clock::now();
+            if (attempts == 1 || now - last_complaint >= CONTEXT_COMPLAINT_PERIOD) {
+                log<NUClear::LogLevel::ERROR>("MatchCameras: no OpenGL context, so no camera frames yet. GPU:",
+                                              reason,
+                                              "- the software fallback failed too. Retrying every",
+                                              CONTEXT_RETRY_PERIOD.count(),
+                                              "s");
+                last_complaint = now;
+            }
+            const auto retry = now + CONTEXT_RETRY_PERIOD;
+            while (running_.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < retry) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        if (!running_.load(std::memory_order_acquire)) {
+            return;
+        }
+        if (attempts > 1) {
+            log<NUClear::LogLevel::INFO>("MatchCameras: got an OpenGL context after", attempts, "tries");
         }
 
         while (running_.load(std::memory_order_acquire) && !handles_ready_.load(std::memory_order_acquire)) {

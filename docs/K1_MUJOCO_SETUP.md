@@ -40,7 +40,7 @@ sim/soccer  (native macOS / Linux docker container, NUClear)
 | | |
 | --- | --- |
 | OS | Linux with **Docker**, or a native **macOS** build (see below) |
-| GPU | Optional. `nvidia-container-toolkit` gives GPU-accelerated rendering (`--gpus all`); otherwise the container falls back to `/dev/dri` (Mesa). The sim also runs fully **headless** on a machine with no GPU/display at all. |
+| GPU | Optional. `nvidia-container-toolkit` gives GPU-accelerated rendering (through its CDI spec in `/etc/cdi` or `/var/run/cdi` when there is one, otherwise `--gpus all`); otherwise the container falls back to `/dev/dri` (Mesa). The sim also runs fully **headless** on a machine with no GPU/display at all. |
 | Display | Optional. Only needed for the GLFW viewer window; `--headless` (or `K1_HEADLESS=1`, see below) skips it entirely — useful for CI or a bare server. |
 
 On Linux, the container installs the **sim** prerequisites: `mujoco/docker/k1sim.sh` builds the image (Ubuntu 22.04 +

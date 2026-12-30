@@ -1476,7 +1476,7 @@ const handReferee = () => refereeStatus !== null && refereeStatus.source !== 'ma
 const allowed = (decision) => !refereeStatus || !refereeStatus.legal.length || refereeStatus.legal.includes(decision);
 
 function forgetStream() {
-  session = simStatus = matchStatus = refereeStatus = null;
+  session = simStatus = matchStatus = refereeStatus = perception = null;
   wanted = null;
   setupOpen = false;
   penaliseArmed = false;
@@ -1492,6 +1492,8 @@ function handleControl(message) {
     wanted = null;
     shownGame = null; // the scoreboard names the teams' software
     fillSetup();
+  } else if (message.type === 'perception') {
+    perception = message;
   } else if (message.type === 'sim') {
     simStatus = message;
   } else if (message.type === 'match') {
@@ -1774,10 +1776,16 @@ const MODE_ABOUT = {
   freeplay: 'Just the simulator. Run your own role from a terminal.',
 };
 let setupOpen = false; // the Setup panel is expanded for editing
+let perception = null; // which parts of the NUbots robots' perception are ground truth (changed without a restart)
+
+function describePerception() {
+  const truth = ['field', 'ball', 'robots'].filter((channel) => perception?.[channel]).length;
+  return truth === 3 ? 'ground truth' : truth === 0 ? 'vision' : 'part ground truth';
+}
 let wanted = null;     // the setup being edited; null = what is running
 
 const runningSetup = () => ({
-  mode: session.mode, game: session.game, robots: session.robots, groundTruth: session.groundTruth, field: session.field,
+  mode: session.mode, game: session.game, robots: session.robots, field: session.field,
   homeCodebase: session.homeCodebase, awayCodebase: session.awayCodebase, homeRole: session.homeRole, awayRole: session.awayRole,
 });
 
@@ -1803,7 +1811,11 @@ function showSetup() {
   $('setupToggle').textContent = setupOpen ? 'Close' : 'Change';
   $('setupSummary').textContent = run.mode === 'freeplay'
     ? `${run.robots} robot${run.robots === 1 ? '' : 's'}. Run your own role from a terminal.`
-    : `${run.game} v ${run.game}  ·  ${run.groundTruth ? 'ground truth' : 'vision'}`;
+    : `${run.game} v ${run.game}  ·  ${describePerception()}`;
+  $('perception').hidden = run.mode === 'freeplay' || !perception;
+  for (const button of document.querySelectorAll('#perception button')) {
+    button.classList.toggle('selected', Boolean(perception?.[button.dataset.channel]) === (button.dataset.truth === '1'));
+  }
   $('setupForm').hidden = !setupOpen;
   if (!setupOpen) return;
 
@@ -1829,9 +1841,6 @@ function showSetup() {
     $(`${team}Role`).hidden = unavailable || wanted.mode !== 'testing' || name !== session.codebases[0]?.name;
     $(`${team}Role`).value = wanted[`${team}Role`];
   }
-  $('useVision').classList.toggle('selected', !wanted.groundTruth);
-  $('useTruth').classList.toggle('selected', wanted.groundTruth);
-  $('perceptionAbout').textContent = wanted.groundTruth ? "Robots are given their true position and the ball's." : 'Robots find themselves and the ball with their own camera.';
   $('fieldChoice').value = wanted.field;
   $('robotsCount').textContent = wanted.robots;
   $('robotsLess').disabled = wanted.robots <= 1;
@@ -1851,22 +1860,28 @@ for (const button of document.querySelectorAll('#setupModes button')) {
   button.addEventListener('click', editSetup(() => {
     if (wanted.mode === button.dataset.mode) return;
     wanted.mode = button.dataset.mode;
-    wanted.groundTruth = wanted.mode === 'game'; // a game defaults to ground truth
   }));
 }
 $('gameLess').addEventListener('click', editSetup(() => { wanted.game = Math.max(1, wanted.game - 1); }));
 $('gameMore').addEventListener('click', editSetup(() => { wanted.game = Math.min(3, wanted.game + 1); }));
 $('robotsLess').addEventListener('click', editSetup(() => { wanted.robots = Math.max(1, wanted.robots - 1); }));
 $('robotsMore').addEventListener('click', editSetup(() => { wanted.robots = Math.min(6, wanted.robots + 1); }));
-$('useVision').addEventListener('click', editSetup(() => { wanted.groundTruth = false; }));
-$('useTruth').addEventListener('click', editSetup(() => { wanted.groundTruth = true; }));
+for (const button of document.querySelectorAll('#perception button')) {
+  button.addEventListener('click', () => {
+    if (!perception) return;
+    perception = { ...perception, [button.dataset.channel]: button.dataset.truth === '1' };
+    const bit = (channel) => (perception[channel] ? 1 : 0);
+    sendSim(`action=perception&field=${bit('field')}&ball=${bit('ball')}&robots=${bit('robots')}`);
+    panelsDirty = true;
+  });
+}
 for (const [id, key] of [['homeCodebase', 'homeCodebase'], ['awayCodebase', 'awayCodebase'], ['homeRole', 'homeRole'], ['awayRole', 'awayRole'], ['fieldChoice', 'field']]) {
   $(id).addEventListener('change', editSetup(() => { wanted[key] = $(id).value; }));
 }
 $('applyRestart').addEventListener('click', () => {
   if (!wanted) return;
   const query = new URLSearchParams({
-    action: 'restart', mode: wanted.mode, game: wanted.game, robots: wanted.robots, ground_truth: wanted.groundTruth ? 1 : 0,
+    action: 'restart', mode: wanted.mode, game: wanted.game, robots: wanted.robots,
     home_codebase: wanted.homeCodebase, away_codebase: wanted.awayCodebase, field: wanted.field,
     home_role: wanted.homeRole, away_role: wanted.awayRole,
   });

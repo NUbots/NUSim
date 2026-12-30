@@ -42,6 +42,8 @@ namespace k1sim::module {
         void on_sim_command(const Query& query);
         // Leaves the setup the page asked for where tools/match.py picks it up, then closes the sim.
         void restart(const Query& query);
+        // Sends the perception channels, as tools/match.py has them or is about to
+        void publish_perception();
         // Pins the body being dragged and pulls on the one being shoved. Caller holds mutex_ and the sim mutex.
         void apply_hands();
         // Pause state, speed and every robot's mode, for the Simulation and Robots panels.
